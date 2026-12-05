@@ -72,6 +72,16 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
        HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages
            keep existing entries, append "pwdfilter"
 
+   **Caution — the entry name must be unique and must not be confused with
+   Microsoft components.** Typical existing entries on a DC: `rassfm`,
+   `scecli` and `PwdFilt` (the built-in Windows password filter
+   `pwdfilt.dll`). Never remove or replace those — append our entry.
+   Every entry names a DLL that LSASS loads from System32; a name clash
+   with another vendor's DLL would overwrite the file on copy. (If this
+   ever becomes a concern, the DLL can be renamed to a branded name such
+   as `madeByDastPwFilt.dll` — the registry entry then uses the same name
+   without extension.)
+
 5. **reboot the DC** (LSASS loads filters only at startup).
 
 Repeat steps 1–5 on **every writable DC**. The registry rules are not

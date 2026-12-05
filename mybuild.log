@@ -1,0 +1,311 @@
+05.12.2026 14:02:00,10 
+
+c:\dast\c\ADpass>if not defined myparam call build_vs2022.bat 
+Using VS installation: C:\Program Files\Microsoft Visual Studio\2022\Community
+**********************************************************************
+** Visual Studio 2022 Developer Command Prompt v17.14.45
+** Copyright (c) 2025 Microsoft Corporation
+**********************************************************************
+[vcvarsall.bat] Environment initialized for: 'x64'
+[1/5] resources (mc + rc)
+MC: Compiling pwsvc\messages.mc
+[2/5] build\pwdfilter.dll
+pwdfilter.c
+pipeclient.c
+proto.c
+rex.c
+util.c
+Generating Code...
+LINK : build\pwdfilter.dll not found or not built by the last incremental link; performing full link
+   Creating library build\pwdfilter.lib and object build\pwdfilter.exp
+[3/5] build\ADpassSvc.exe
+pwsvc.c
+adquery.c
+cache.c
+knowngroups.c
+patterns.c
+rules.c
+events.c
+sids_win.c
+proto.c
+rex.c
+util.c
+Generating Code...
+LINK : build\ADpassSvc.exe not found or not built by the last incremental link; performing full link
+[4/5] build\harness.exe
+harness.c
+pipeclient.c
+sids_win.c
+rules.c
+proto.c
+rex.c
+util.c
+Generating Code...
+LINK : build\harness.exe not found or not built by the last incremental link; performing full link
+[5/5] selftest
+[proto]
+[util]
+[sid]
+[rex]
+[dsl]
+SELFTEST OK
+
+Done:
+  build\pwdfilter.dll  build\ADpassSvc.exe  build\harness.exe
+
+c:\dast\c\ADpass>if "c:\dast\c\ADpass\build\ADpassSvc.exe" == "" goto error1 
+
+c:\dast\c\ADpass>tasklist   | find /i "autoinsertpin" 
+
+c:\dast\c\ADpass>if NOT errorlevel 1 goto AutoPinOK 
+
+c:\dast\c\ADpass>echo signing "c:\dast\c\ADpass\build\ADpassSvc.exe" 
+signing "c:\dast\c\ADpass\build\ADpassSvc.exe"
+
+c:\dast\c\ADpass>verso "c:\dast\c\ADpass\build\ADpassSvc.exe" 
+Using global c:\execs\verso.INI
+      environment 
+      local c:\dast\c\ADpass\build\verso_ADpassSvc_exe.ini
+ADpassSvc.exe=7
+32 Bit Windows File
+Program   0.9   0.09
+Product   0.9   0.09
+Done.
+
+c:\dast\c\ADpass>set signtool=c:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages\microsoft.windows.sdk.buildtools\10.0.26100.1742\bin\10.0.26100.0\x64\signtool.exe 
+
+c:\dast\c\ADpass>if not exist "c:\dast\c\ADpass\build\ADpassSvc.exe" goto :eof 
+
+c:\dast\c\ADpass>if not "" == "" goto WithTextUrl 
+
+c:\dast\c\ADpass>if not "" == "" goto WithText 
+
+c:\dast\c\ADpass>goto JustName 
+
+c:\dast\c\ADpass>"c:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages\microsoft.windows.sdk.buildtools\10.0.26100.1742\bin\10.0.26100.0\x64\signtool.exe" sign /v /n "Stephan Daniel" /tr "http://timestamp.digicert.com" /td sha256 /fd SHA256 "c:\dast\c\ADpass\build\ADpassSvc.exe" 
+The following certificate was selected:
+    Issued to: Open Source Developer Stephan Daniel
+    Issued by: Certum Code Signing 2021 CA
+    Expires:   Mon Sep 06 14:14:38 2027
+    SHA1 hash: 8416915AEA6221C83105EAB88368CCC5AB1A9BAD
+
+Done Adding Additional Store
+Successfully signed: c:\dast\c\ADpass\build\ADpassSvc.exe
+
+Number of files successfully Signed: 1
+Number of warnings: 0
+Number of errors: 0
+
+c:\dast\c\ADpass>goto CheckIt 
+
+c:\dast\c\ADpass>sigcheck -a -nobanner -r "c:\dast\c\ADpass\build\ADpassSvc.exe" 
+c:\dast\c\adpass\build\ADpassSvc.exe:
+	Verified:	Signed
+	Signing date:	14:02 05.12.2026
+	Publisher:	Open Source Developer Stephan Daniel
+	Company:	madeByDast
+	Description:	madeByDast ADpass
+	Product:	madeByDast ADpass
+	Prod version:	0.9.0-beta
+	File version:	0.9.0-beta
+	MachineType:	64-bit
+	Binary Version:	0.9.7.46359
+	Original Name:	ADpassSvc.exe
+	Internal Name:	ADpass
+	Copyright:	Copyright (C) 2026 madeByDast
+	Comments:	n/a
+	Entropy:	5.732
+
+c:\dast\c\ADpass>goto :eof 
+C:\dast\c\ADpass\build\ADpassSvc.exe
+1 File(s) copied
+
+c:\dast\c\ADpass>(
+call signit.bat "c:\dast\c\ADpass\build\harness.exe"  
+ xcopy /y "c:\dast\c\ADpass\build\harness.exe" "c:\dast\c\ADpass\Release\" 
+) 
+
+c:\dast\c\ADpass>if "c:\dast\c\ADpass\build\harness.exe" == "" goto error1 
+
+c:\dast\c\ADpass>tasklist   | find /i "autoinsertpin" 
+
+c:\dast\c\ADpass>if NOT errorlevel 1 goto AutoPinOK 
+
+c:\dast\c\ADpass>echo signing "c:\dast\c\ADpass\build\harness.exe" 
+signing "c:\dast\c\ADpass\build\harness.exe"
+
+c:\dast\c\ADpass>verso "c:\dast\c\ADpass\build\harness.exe" 
+Using global c:\execs\verso.INI
+      environment 
+      local c:\dast\c\ADpass\build\verso_harness_exe.ini
+harness.exe=7
+32 Bit Windows File
+Program   0.9   0.09
+Product   0.9   0.09
+Done.
+
+c:\dast\c\ADpass>set signtool=c:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages\microsoft.windows.sdk.buildtools\10.0.26100.1742\bin\10.0.26100.0\x64\signtool.exe 
+
+c:\dast\c\ADpass>if not exist "c:\dast\c\ADpass\build\harness.exe" goto :eof 
+
+c:\dast\c\ADpass>if not "" == "" goto WithTextUrl 
+
+c:\dast\c\ADpass>if not "" == "" goto WithText 
+
+c:\dast\c\ADpass>goto JustName 
+
+c:\dast\c\ADpass>"c:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages\microsoft.windows.sdk.buildtools\10.0.26100.1742\bin\10.0.26100.0\x64\signtool.exe" sign /v /n "Stephan Daniel" /tr "http://timestamp.digicert.com" /td sha256 /fd SHA256 "c:\dast\c\ADpass\build\harness.exe" 
+The following certificate was selected:
+    Issued to: Open Source Developer Stephan Daniel
+    Issued by: Certum Code Signing 2021 CA
+    Expires:   Mon Sep 06 14:14:38 2027
+    SHA1 hash: 8416915AEA6221C83105EAB88368CCC5AB1A9BAD
+
+Done Adding Additional Store
+Successfully signed: c:\dast\c\ADpass\build\harness.exe
+
+Number of files successfully Signed: 1
+Number of warnings: 0
+Number of errors: 0
+
+c:\dast\c\ADpass>goto CheckIt 
+
+c:\dast\c\ADpass>sigcheck -a -nobanner -r "c:\dast\c\ADpass\build\harness.exe" 
+c:\dast\c\adpass\build\harness.exe:
+	Verified:	Signed
+	Signing date:	14:02 05.12.2026
+	Publisher:	Open Source Developer Stephan Daniel
+	Company:	madeByDast
+	Description:	madeByDast ADpass
+	Product:	madeByDast ADpass
+	Prod version:	0.9.0-beta
+	File version:	0.9.0-beta
+	MachineType:	64-bit
+	Binary Version:	0.9.7.46359
+	Original Name:	ADpassSvc.exe
+	Internal Name:	ADpass
+	Copyright:	Copyright (C) 2026 madeByDast
+	Comments:	n/a
+	Entropy:	5.747
+
+c:\dast\c\ADpass>goto :eof 
+C:\dast\c\ADpass\build\harness.exe
+1 File(s) copied
+
+c:\dast\c\ADpass>(
+call signit.bat "c:\dast\c\ADpass\build\pwdfilter.dll"  
+ xcopy /y "c:\dast\c\ADpass\build\pwdfilter.dll" "c:\dast\c\ADpass\Release\" 
+) 
+
+c:\dast\c\ADpass>if "c:\dast\c\ADpass\build\pwdfilter.dll" == "" goto error1 
+
+c:\dast\c\ADpass>tasklist   | find /i "autoinsertpin" 
+
+c:\dast\c\ADpass>if NOT errorlevel 1 goto AutoPinOK 
+
+c:\dast\c\ADpass>echo signing "c:\dast\c\ADpass\build\pwdfilter.dll" 
+signing "c:\dast\c\ADpass\build\pwdfilter.dll"
+
+c:\dast\c\ADpass>verso "c:\dast\c\ADpass\build\pwdfilter.dll" 
+Using global c:\execs\verso.INI
+      environment 
+      local c:\dast\c\ADpass\build\verso_pwdfilter_dll.ini
+pwdfilter.dll=5
+32 Bit Windows File
+Program   0.9   0.09
+Product   0.9   0.09
+Done.
+
+c:\dast\c\ADpass>set signtool=c:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages\microsoft.windows.sdk.buildtools\10.0.26100.1742\bin\10.0.26100.0\x64\signtool.exe 
+
+c:\dast\c\ADpass>if not exist "c:\dast\c\ADpass\build\pwdfilter.dll" goto :eof 
+
+c:\dast\c\ADpass>if not "" == "" goto WithTextUrl 
+
+c:\dast\c\ADpass>if not "" == "" goto WithText 
+
+c:\dast\c\ADpass>goto JustName 
+
+c:\dast\c\ADpass>"c:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages\microsoft.windows.sdk.buildtools\10.0.26100.1742\bin\10.0.26100.0\x64\signtool.exe" sign /v /n "Stephan Daniel" /tr "http://timestamp.digicert.com" /td sha256 /fd SHA256 "c:\dast\c\ADpass\build\pwdfilter.dll" 
+The following certificate was selected:
+    Issued to: Open Source Developer Stephan Daniel
+    Issued by: Certum Code Signing 2021 CA
+    Expires:   Mon Sep 06 14:14:38 2027
+    SHA1 hash: 8416915AEA6221C83105EAB88368CCC5AB1A9BAD
+
+Done Adding Additional Store
+Successfully signed: c:\dast\c\ADpass\build\pwdfilter.dll
+
+Number of files successfully Signed: 1
+Number of warnings: 0
+Number of errors: 0
+
+c:\dast\c\ADpass>goto CheckIt 
+
+c:\dast\c\ADpass>sigcheck -a -nobanner -r "c:\dast\c\ADpass\build\pwdfilter.dll" 
+c:\dast\c\adpass\build\pwdfilter.dll:
+	Verified:	Signed
+	Signing date:	14:02 05.12.2026
+	Publisher:	Open Source Developer Stephan Daniel
+	Company:	madeByDast
+	Description:	madeByDast ADpass password filter
+	Product:	madeByDast ADpass
+	Prod version:	0.9.0-beta
+	File version:	0.9.0-beta
+	MachineType:	64-bit
+	Binary Version:	0.9.5.46359
+	Original Name:	pwdfilter.dll
+	Internal Name:	pwdfilter
+	Copyright:	Copyright (C) 2026 madeByDast
+	Comments:	n/a
+	Entropy:	5.722
+
+c:\dast\c\ADpass>goto :eof 
+C:\dast\c\ADpass\build\pwdfilter.dll
+1 File(s) copied
+
+c:\dast\c\ADpass>listver Release\*.dll release\*.exe /v /d 
+Release\*.dll
+  pwdfilter.dll                    0.00009.00005.46359   0.00009.00000.00000 
+    Cr 05.12.2026 11:23:02  Wrt 05.12.2026 14:02:43  Rd 05.12.2026 14:02:44
+    Size            704.712 Bytes
+    Image Architecture    "x64" os 6.00, img 0.00, sub 6.00
+    File Version          "0.9.5.46359"
+    Product Version       "0.9.0.0"
+    CompanyName           "madeByDast"
+    FileDescription       "madeByDast ADpass password filter"
+    FileVersion           "0.9.0-beta"
+    InternalName          "pwdfilter"
+    LegalCopyright        "Copyright (C) 2026 madeByDast"
+    OriginalFilename      "pwdfilter.dll"
+    ProductName           "madeByDast ADpass"
+    ProductVersion        "0.9.0-beta"
+release\*.exe
+  ADpassSvc.exe                    0.00009.00007.46359   0.00009.00000.00000 
+    Cr 05.12.2026 11:22:42  Wrt 05.12.2026 14:02:23  Rd 05.12.2026 14:02:23
+    Size            767.688 Bytes
+    Image Architecture    "x64" os 6.00, img 0.00, sub 6.00
+    File Version          "0.9.7.46359"
+    Product Version       "0.9.0.0"
+    CompanyName           "madeByDast"
+    FileDescription       "madeByDast ADpass"
+    FileVersion           "0.9.0-beta"
+    InternalName          "ADpass"
+    LegalCopyright        "Copyright (C) 2026 madeByDast"
+    OriginalFilename      "ADpassSvc.exe"
+    ProductName           "madeByDast ADpass"
+    ProductVersion        "0.9.0-beta"
+  harness.exe                      0.00009.00007.46359   0.00009.00000.00000 
+    Cr 05.12.2026 11:22:52  Wrt 05.12.2026 14:02:33  Rd 05.12.2026 14:02:34
+    Size            746.696 Bytes
+    Image Architecture    "x64" os 6.00, img 0.00, sub 6.00
+    File Version          "0.9.7.46359"
+    Product Version       "0.9.0.0"
+    CompanyName           "madeByDast"
+    FileDescription       "madeByDast ADpass"
+    FileVersion           "0.9.0-beta"
+    InternalName          "ADpass"
+    LegalCopyright        "Copyright (C) 2026 madeByDast"
+    OriginalFilename      "ADpassSvc.exe"
+    ProductName           "madeByDast ADpass"
+    ProductVersion        "0.9.0-beta"
