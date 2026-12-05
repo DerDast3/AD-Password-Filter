@@ -11,6 +11,7 @@ Erstes öffentliches Test-Release des madeByDast AD-Passwortfilters.
   und Anti-Squatting (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
 - Alle drei Dateien enthalten eine Versions-Resource (0.9.0-beta, x64, /MT,
   statische CRT — keine VC-Redistributable nötig).
+- Alle drei Binaries (x64) sind **Authenticode-signiert**.
 
 ## Hinweise
 
