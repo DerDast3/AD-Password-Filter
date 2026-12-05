@@ -34,27 +34,29 @@ exit /b 1
 set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi"
 set "COMMON=common\proto.c common\rex.c common\util.c"
 
-echo [1/4] build\pwdfilter.dll
-cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\pwdfilter.dll /link /DEF:pwdfilter\pwdfilter.def /IMPLIB:build\pwdfilter.lib
-if errorlevel 1 exit /b 1
-
-echo [2/4] build\ADpassSvc.exe
+echo [1/5] resources (mc + rc)
 mc -h pwsvc -r build pwsvc\messages.mc
 if errorlevel 1 exit /b 1
 pushd build
 rc /nologo /fo msg.res messages.rc
-rc /nologo /fo ver_dll.res ..\common\version_dll.rc
-rc /nologo /fo ver_app.res ..\common\version_app.rc
+rc /nologo /i ..\common /fo ver_dll.res ..\common\version_dll.rc
+rc /nologo /i ..\common /fo ver_app.res ..\common\version_app.rc
 popd
 if errorlevel 1 exit /b 1
+
+echo [2/5] build\pwdfilter.dll
+cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\pwdfilter.dll /link /DEF:pwdfilter\pwdfilter.def /IMPLIB:build\pwdfilter.lib
+if errorlevel 1 exit /b 1
+
+echo [3/5] build\ADpassSvc.exe
 cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib
 if errorlevel 1 exit /b 1
 
-echo [3/4] build\harness.exe
+echo [4/5] build\harness.exe
 cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rules.c %COMMON% build\ver_app.res /Fo:build\ /Fe:build\harness.exe /link advapi32.lib kernel32.lib
 if errorlevel 1 exit /b 1
 
-echo [4/4] selftest
+echo [5/5] selftest
 build\harness.exe selftest
 if errorlevel 1 exit /b 1
 
