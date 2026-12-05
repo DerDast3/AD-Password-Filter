@@ -1,6 +1,8 @@
 #include <winver.h>
 #include "version.h"
 
+1 ICON "ADpass.ico"
+
 #define _STR2(x) #x
 #define _STR(x) _STR2(x)
 #define _VERFILE _STR(ADP_VERSION_MAJOR) "." _STR(ADP_VERSION_MINOR) "." _STR(ADP_VERSION_PATCH) ADP_VERSION_PRERELEASE

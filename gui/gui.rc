@@ -1,6 +1,8 @@
 #include <windows.h>
 #include "resource.h"
 
+1 ICON "ADpass.ico"
+
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 #define _STR2(x) #x

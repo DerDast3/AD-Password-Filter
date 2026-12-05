@@ -1776,6 +1776,16 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         test_tab_load();
         switch_tab(0);
         rules_load_ui(g_selRules);
+        {
+            HICON hi = LoadImageW(g_hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                  GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+            if (hi)
+                SendMessageW(h, WM_SETICON, ICON_SMALL, (LPARAM)hi);
+            hi = LoadImageW(g_hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+            if (hi)
+                SendMessageW(h, WM_SETICON, ICON_BIG, (LPARAM)hi);
+        }
         return TRUE;
     }
     case WM_NOTIFY: {
