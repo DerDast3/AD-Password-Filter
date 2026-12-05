@@ -17,6 +17,7 @@ scenarios in regedit format — is covered in [DOKU.md](DOKU.md).**
 | `build/ADpassSvc.exe` | service: pipe server, AD queries, rule evaluator |
 | `build/harness.exe` | test tool (Windows): `selftest`, `regex`, `rule`, `eval`, `validate`, `dll`, `stop`, `mockserver` |
 | `build/harness_host` | test tool (Linux, native): `selftest`, `regex`, `rule`, `eval` |
+| `build/ADpassGui.exe` | registry editor GUI (elevated; tabs for rules/policies/patterns/known groups/service + test tab, Apply-only writes) |
 
 Build on Linux (mingw-w64 cross): `make all` (artifacts in `build/`),
 `make test` (native selftest under Linux).
@@ -212,3 +213,10 @@ filters only at system start.
 - Service outage = stock AD complexity (by design, fail-open).
 - The registry is not replicated: Rules/Policies/Patterns must be
   maintained on every writable DC (GPO registry preferences recommended).
+
+## GUI editor
+
+`ADpassGui.exe` (start elevated) edits the whole rule structure locally:
+rules, policies, patterns, known groups and service settings, with live
+validation and a test evaluator. It writes only on Apply; the service
+picks changes up live.
