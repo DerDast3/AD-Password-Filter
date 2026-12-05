@@ -156,9 +156,14 @@ REL_ID=$(printf '%s' "$RESP" | jq -r '.id // empty')
 if [ -z "$REL_ID" ]; then
   MSG=$(printf '%s' "$RESP" | jq -r '.message // "unbekannter Fehler"')
   if printf '%s' "$RESP" | grep -q "already_exists"; then
-    FAIL "Release $TAG existiert auf GitHub bereits."
+    echo "Release $TAG existiert bereits - verwende das vorhandene."
+    RESP=$(curl -sS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+           "$API/releases/tags/$TAG" | mask)
+    REL_ID=$(printf '%s' "$RESP" | jq -r '.id // empty')
+    [ -n "$REL_ID" ] || FAIL "vorhandenes Release nicht gefunden: $MSG"
+  else
+    FAIL "Release-Anlage fehlgeschlagen: $MSG"
   fi
-  FAIL "Release-Anlage fehlgeschlagen: $MSG"
 fi
 echo "Release-ID: $REL_ID"
 
@@ -166,7 +171,7 @@ echo "Release-ID: $REL_ID"
 for f in "${FILES[@]}" "$ZIPNAME"; do
   echo "Lade hoch: $f ..."
   R=$(curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
-      --data-binary "@$RELDIR/$f" "$API/releases/$REL_ID/assets?name=$f" | mask)
+      --data-binary "@$RELDIR/$f" "https://uploads.github.com/repos/$REPO_PATH/releases/$REL_ID/assets?name=$f" | mask)
   OKN=$(printf '%s' "$R" | jq -r '.name // empty')
   [ -n "$OKN" ] || FAIL "Upload von $f fehlgeschlagen: $(printf '%s' "$R" | jq -r '.message // "?"')"
 done
