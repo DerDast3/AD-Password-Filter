@@ -45,7 +45,7 @@ popd
 if errorlevel 1 exit /b 1
 
 echo [2/6] build\dastsPwdFilter.dll
-cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\dastsPwdFilter.dll /link /DEF:pwdfilter\dastsPwdFilter.def /IMPLIB:build\dastsPwdFilter.lib
+cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\dastsPwdFilter.dll /link /DEF:pwdfilter\dastsPwdFilter.def /IMPLIB:build\dastsPwdFilter.lib advapi32.lib
 if errorlevel 1 exit /b 1
 
 echo [3/6] build\ADpassSvc.exe
