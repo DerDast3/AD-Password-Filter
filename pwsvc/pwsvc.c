@@ -369,10 +369,25 @@ static int write_full_ev(HANDLE pipe, HANDLE ev, const void *buf, uint32_t len)
 
 static int dbg_enabled(void)
 {
-    static int checked = -1;
-    if (checked < 0)
-        checked = GetEnvironmentVariableA("ADPASS_DEBUG", NULL, 0) > 0;
-    return checked;
+    /* registry switch (live) + env var (process lifetime) */
+    HKEY k;
+    DWORD v = 0, size = sizeof(DWORD), type;
+    static int env_checked = -1;
+    static int env_on = 0;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_CONFIG_KEY, 0, KEY_QUERY_VALUE, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, L"Debug", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS &&
+            type == REG_DWORD && v) {
+            RegCloseKey(k);
+            return 1;
+        }
+        RegCloseKey(k);
+    }
+    if (env_checked < 0) {
+        env_on = GetEnvironmentVariableA("ADPASS_DEBUG", NULL, 0) > 0;
+        env_checked = 1;
+    }
+    return env_on;
 }
 
 static DWORD WINAPI client_thread(LPVOID arg)

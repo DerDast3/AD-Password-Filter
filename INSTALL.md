@@ -205,6 +205,24 @@ docs.
 **every writable DC** and the DC **rebooted** — LSASS loads password
 filters only at system start.
 
+## Troubleshooting / diagnostics
+
+`HKLM\SOFTWARE\madeByDast\ADpassSvc\Debug` (DWORD 1) enables diagnostics -
+live, no restart needed (or the env var `ADPASS_DEBUG=1`):
+
+- **ADpassSvc**: frame/verdict traces on stderr (`RUN` console) and
+  OutputDebugString (DebugView when installed as a service)
+- **dastsPwdFilter.dll**: every `PasswordFilter` call traced (account,
+  set/change, lengths, connect result, server identity check result,
+  verdict) - OutputDebugString + stdout when a console is attached
+  (e.g. `harness.exe dll ...`)
+- **ADpassGui**: model load, listview population and apply events in
+  `%ProgramData%\madeByDast\ADpassGui.log` + OutputDebugString
+
+The GUI also stores its dialog scaling reference resolution under
+`HKLM\...\ADpassGui` (`DesignWidth`/`DesignHeight`, seeded with
+1920x1080) - adjust if the layout does not fit a screen.
+
 ## Known limitations
 
 - Brand-new accounts may briefly show only their default groups on the

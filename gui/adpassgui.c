@@ -20,6 +20,8 @@
 #include "../common/sids.h"
 #include "../common/rex.h"
 #include "../pwsvc/rules.h"
+
+#define APP_REG_ROOT L"SOFTWARE\\madeByDast\\ADpassSvc"
 #include "../common/knowngroups_seed.h"
 
 #ifdef __GNUC__
@@ -102,6 +104,68 @@ static void lv_add_column(HWND lv, const wchar_t *text, int width, int sub)
     c.cx = width;
     c.iSubItem = sub;
     ListView_InsertColumn(lv, sub, &c);
+}
+
+static int dbg_enabled(void)
+{
+    HKEY k;
+    DWORD v = 0, size = sizeof(DWORD), type;
+    static int env_checked = -1;
+    static int env_on = 0;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, APP_REG_ROOT, 0, KEY_QUERY_VALUE, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, L"Debug", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS &&
+            type == REG_DWORD && v) {
+            RegCloseKey(k);
+            return 1;
+        }
+        RegCloseKey(k);
+    }
+    if (env_checked < 0) {
+        env_on = GetEnvironmentVariableA("ADPASS_DEBUG", NULL, 0) > 0;
+        env_checked = 1;
+    }
+    return env_on;
+}
+
+static void dbg_logf(const char *fmt, ...)
+{
+    static FILE *f = NULL;
+    static int opened = 0;
+    char buf[1024];
+    va_list ap;
+
+    if (!dbg_enabled())
+        return;
+    if (!opened) {
+        wchar_t dir[MAX_PATH], path[MAX_PATH];
+        DWORD n = GetEnvironmentVariableW(L"ProgramData", dir, MAX_PATH);
+        if (n && n < MAX_PATH - 32) {
+            CreateDirectoryW(dir, NULL);
+            wcscat(dir, L"\\madeByDast");
+            CreateDirectoryW(dir, NULL);
+            _snwprintf(path, MAX_PATH, L"%s\\ADpassGui.log", dir);
+            f = _wfopen(path, L"ab");
+        }
+        opened = 1;
+    }
+    if (!f)
+        return;
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    strcat(buf, "\n");
+    fputs(buf, f);
+    fflush(f);
+    OutputDebugStringA(buf);
+    {
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode;
+        if (h && h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+            DWORD written = 0;
+            WriteFile(h, buf, (DWORD)strlen(buf), &written, NULL);
+        }
+    }
 }
 
 static void Statusf(const wchar_t *fmt, ...)
@@ -468,6 +532,10 @@ static void gui_load_all(void)
     }
 
     RegCloseKey(root);
+    dbg_logf("model loaded: rules=%d policies=%d pattern-groups=%d knowngroups=%d "
+             "maxclients=%u connto=%u ioto=%u cacheref=%u",
+             g_nrules, g_npolicies, g_ngroups, g_nknown,
+             (unsigned)g_maxclients, (unsigned)g_connto, (unsigned)g_ioto, (unsigned)g_cacheref);
 }
 
 /* ---------------- callbacks for the rule engine ---------------- */
@@ -591,6 +659,7 @@ static void rules_list_rebuild(void);
 static void policies_list_rebuild(void);
 static void patterns_rebuild(void);
 static void kg_list_rebuild(void);
+static void select_first_entries(void);
 static void service_fields_load(void);
 static void rules_load_ui(int idx);
 
@@ -964,8 +1033,10 @@ static void patterns_load_values(void)
             it.mask = LVIF_TEXT;
             it.iItem = i;
             if (adp_utf8_to_utf16(g_groups[g_selGroup].vals[i].name, strlen(g_groups[g_selGroup].vals[i].name), &nw, &nn) == 0 && nw) {
+                int r;
                 it.pszText = nw;
-                ListView_InsertItem(lv, &it);
+                r = (int)ListView_InsertItem(lv, &it);
+                dbg_logf("  insert item %d -> %d", i, r);
                 free(nw);
             }
             if (adp_utf8_to_utf16(g_groups[g_selGroup].vals[i].regex, strlen(g_groups[g_selGroup].vals[i].regex), &rw, &rn) == 0 && rw) {
@@ -978,6 +1049,10 @@ static void patterns_load_values(void)
         ListView_SetItemState(lv, g_selVal, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     }
     g_suppressEdit = 0;
+    dbg_logf("patterns_load_values: group '%s' -> %d item(s) inserted, sel=%d, count_now=%d",
+             (g_selGroup >= 0 && g_selGroup < g_ngroups) ? g_groups[g_selGroup].group : "?",
+             (g_selGroup >= 0 && g_selGroup < g_ngroups) ? g_groups[g_selGroup].n : 0, g_selVal,
+             (int)ListView_GetItemCount(lv));
 }
 
 static void patterns_rebuild(void)
@@ -1028,6 +1103,8 @@ static void kg_list_rebuild(void)
     if (g_selKG >= 0 && g_selKG < g_nknown)
         ListView_SetItemState(lv, g_selKG, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     g_suppressEdit = 0;
+    dbg_logf("kg_list_rebuild: %d item(s), sel=%d, count_now=%d", g_nknown, g_selKG,
+             (int)ListView_GetItemCount(lv));
 }
 
 static void service_fields_load(void)
@@ -1119,6 +1196,8 @@ static void gui_apply(void)
         return;
     }
     reg_write_all();
+    dbg_logf("apply: written (rules=%d policies=%d pattern-groups=%d knowngroups=%d)",
+             g_nrules, g_npolicies, g_ngroups, g_nknown);
     g_dirty = 0;
     rules_list_rebuild();
     policy_combo_rebuild();
@@ -1126,10 +1205,27 @@ static void gui_apply(void)
     patterns_rebuild();
     kg_list_rebuild();
     rules_load_ui(g_selRules);
+    select_first_entries();
     Statusf(L"Applied - ADpassSvc picks the changes up live (no restart needed).");
 }
 
 /* ---------------- tab switching ---------------- */
+
+static void select_first_entries(void)
+{
+    if (g_nrules > 0) {
+        g_selRules = 0;
+        rules_load_ui(0);
+    }
+    if (g_npolicies > 0) {
+        g_selPolicies = 0;
+        policies_load_ui(0);
+    }
+    if (g_ngroups > 0)
+        patterns_group_changed(0);
+    if (g_nknown > 0)
+        kg_selection_changed(0);
+}
 
 static void switch_tab(int n)
 {
@@ -1331,10 +1427,15 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
     switch (msg) {
-    case WM_INITDIALOG:
-        lv_add_column(Dlg(2, IDC_V_LIST), L"Value name", 130, 0);
-        lv_add_column(Dlg(2, IDC_V_LIST), L"Regex", 300, 1);
+    case DSZ_WM_POSTINIT: {
+        HWND lv = Dlg(2, IDC_V_LIST);
+        lv_add_column(lv, L"Value name", 130, 0);
+        lv_add_column(lv, L"Regex", 300, 1);
+        dbg_logf("patterns listview columns initialized (post-relayout), items=%d",
+                 (int)ListView_GetItemCount(lv));
+        patterns_load_values();
         return TRUE;
+    }
     case WM_NOTIFY: {
         NMHDR *nm = (NMHDR *)lp;
         if (nm->idFrom == IDC_V_LIST && nm->code == LVN_ITEMCHANGED) {
@@ -1495,9 +1596,12 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
     switch (msg) {
-    case WM_INITDIALOG:
+    case DSZ_WM_POSTINIT:
         lv_add_column(Dlg(3, IDC_K_LIST), L"Nice name", 140, 0);
         lv_add_column(Dlg(3, IDC_K_LIST), L"RID or full SID", 180, 1);
+        dbg_logf("knowngroups listview columns initialized (post-relayout), items=%d",
+                 (int)ListView_GetItemCount(Dlg(3, IDC_K_LIST)));
+        kg_list_rebuild();
         return TRUE;
     case WM_APP + 2:
         kg_selection_changed((int)wp);
@@ -1814,6 +1918,15 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         test_tab_load();
         switch_tab(0);
         rules_load_ui(g_selRules);
+        select_first_entries();
+        {
+            wchar_t tabenv[16];
+            if (GetEnvironmentVariableW(L"ADPASS_GUI_TAB", tabenv, 16) > 0) {
+                int t = _wtoi(tabenv);
+                if (t >= 0 && t < NTAB)
+                    switch_tab(t);
+            }
+        }
         {
             HICON hi = LoadImageW(g_hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
@@ -1856,6 +1969,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             kg_list_rebuild();
             service_fields_load();
             rules_load_ui(g_selRules);
+            select_first_entries();
             Statusf(L"Reloaded from the registry.");
             break;
         case IDC_CANCEL:
@@ -1903,8 +2017,10 @@ static void set_dpi_aware(void)
 int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
 {
     INITCOMMONCONTROLSEX icc;
-    INT_PTR dlgres;
     MSG loopmsg;
+    HWND mainwnd;
+    RECT wr;
+    (void)0;
 
     (void)hPrev;
     (void)cmdLine;
@@ -1916,9 +2032,12 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
     InitCommonControlsEx(&icc);
 
     DszInit();
+    dbg_logf("=== ADpassGui started ===");
     {
         int seeded = gui_seed_knowngroups();
         gui_load_all();
+        if (seeded >= 0)
+            dbg_logf("knowngroups init: %d alias(es) seeded", seeded);
         if (seeded > 0)
             Statusf(L"KnownGroups initialized: %d well-known alias(es) seeded.", seeded);
     }
@@ -1926,15 +2045,38 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
     adp_set_group_alias_resolver(gui_alias_resolver, NULL);
 
     g_hInst = hInst;
-    dlgres = (INT_PTR)GuiCreateDialogParam(hInst, MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0);
-    if (!dlgres) {
+    mainwnd = GuiCreateDialogParam(hInst, MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0);
+    if (!mainwnd) {
         MessageBoxW(NULL, L"Cannot create the main dialog.", L"ADpassGui", MB_ICONERROR);
         return 1;
     }
-    ShowWindow((HWND)dlgres, SW_SHOW);
+    {
+        /* Fenster auf die an den Font angepasste Layout-Groesse bringen und zentrieren */
+        (void)wr;
+        HDC hdc = GetDC(mainwnd);
+        HFONT of = (HFONT)SelectObject(hdc, DszFont());
+        TEXTMETRICW tm;
+        int dlux, dluy, w, hh, sx, sy;
+
+        GetTextMetricsW(hdc, &tm);
+        dlux = tm.tmAveCharWidth / 4;
+        dluy = tm.tmHeight / 8;
+        if (dlux < 1) dlux = 1;
+        if (dluy < 1) dluy = 1;
+        SelectObject(hdc, of);
+        ReleaseDC(mainwnd, hdc);
+        w = 460 * dlux;
+        hh = 336 * dluy;
+        sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+        sy = (GetSystemMetrics(SM_CYSCREEN) - hh) / 2;
+        if (sx < 0) sx = 0;
+        if (sy < 0) sy = 0;
+        SetWindowPos(mainwnd, NULL, sx, sy, w, hh, SWP_NOZORDER);
+    }
+    ShowWindow(mainwnd, SW_SHOW);
 
     while (GetMessageW(&loopmsg, NULL, 0, 0) > 0) {
-        if (!IsDialogMessageW((HWND)dlgres, &loopmsg)) {
+        if (!IsDialogMessageW(mainwnd, &loopmsg)) {
             TranslateMessage(&loopmsg);
             DispatchMessageW(&loopmsg);
         }
