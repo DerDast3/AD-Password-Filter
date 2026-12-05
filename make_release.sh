@@ -45,11 +45,11 @@ echo "Version from common/version.h: $VERSION  (tag $TAG, prerelease=$IS_PRERELE
 
 # ---------- 2. Release-Ordner pruefen ----------
 RELDIR=Release
-FILES=(dastsPwdFilter.dll ADpassSvc.exe harness.exe)
+FILES=(dastsPwdFilter.dll ADpassSvc.exe harness.exe ADpassGui.exe)
 [ -d "$RELDIR" ] || FAIL "$RELDIR/ does not exist"
 
 # nur build-relevante Commits zaehlen (Doku-/Notes-Commits invalidieren keine Binaries)
-BUILD_RELEVANT="Makefile build_vs2022.bat common pwdfilter pwsvc test"
+BUILD_RELEVANT="Makefile build_vs2022.bat common pwdfilter pwsvc gui test"
 COMMIT_TS=$(git log -1 --format=%ct -- $BUILD_RELEVANT 2>/dev/null || echo 0)
 echo "Last build-relevant commit: $(date -u -d @$COMMIT_TS '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo "$COMMIT_TS")"
 
@@ -121,7 +121,7 @@ done
 ZIPPATH="$RELDIR/$ZIPNAME"
 rm -f "$ZIPPATH"
 zip -j -q "$ZIPPATH" \
-  "$RELDIR/dastsPwdFilter.dll" "$RELDIR/ADpassSvc.exe" "$RELDIR/harness.exe" \
+  "$RELDIR/dastsPwdFilter.dll" "$RELDIR/ADpassSvc.exe" "$RELDIR/harness.exe" "$RELDIR/ADpassGui.exe" \
   README.md INSTALL.md DOKU.md LICENSE || FAIL "Zip-Erstellung fehlgeschlagen"
 echo
 echo "Zip erstellt: $ZIPPATH ($(stat -c '%s' "$ZIPPATH") Bytes)"

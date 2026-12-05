@@ -8,7 +8,7 @@ CFLAGS := -O2 -Wall -Wextra -DNDEBUG -fstack-protector-strong
 WINCFLAGS := $(CFLAGS) -municode -DUNICODE -D_UNICODE
 COMMON := common/proto.c common/rex.c common/util.c
 
-all: build/dastsPwdFilter.dll build/ADpassSvc.exe build/harness.exe
+all: build/dastsPwdFilter.dll build/ADpassSvc.exe build/harness.exe build/ADpassGui.exe build/ADpassGui.exe
 
 build:
 	mkdir -p build
@@ -31,6 +31,12 @@ build/ADpassSvc.exe: pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngrou
 
 build/harness.exe: test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o | build
 	$(CC) $(WINCFLAGS) -o $@ test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o -static -ladvapi32 -lkernel32
+
+build/gui.res: gui/gui.rc gui/app.manifest gui/resource.h common/version.h | build
+	$(WINDRES) -I gui -I common -I /usr/x86_64-w64-mingw32/include gui/gui.rc -O coff -o build/gui.res
+
+build/ADpassGui.exe: gui/adpassgui.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res | build
+	$(CC) $(WINCFLAGS) -mwindows -o $@ gui/adpassgui.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res -static -lcomctl32 -ladvapi32 -lkernel32 -lgdi32 -luser32
 
 host-selftest: test/harness.c pwsvc/rules.c $(COMMON) common/sids_host.c | build
 	$(HOSTCC) $(CFLAGS) -I common -o build/harness_host test/harness.c common/sids_host.c pwsvc/rules.c $(COMMON)

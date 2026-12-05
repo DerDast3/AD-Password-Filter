@@ -1,0 +1,1856 @@
+/* madeByDast ADpassGui - registry editor for the ADpassSvc rule structure.
+   Dialog-based (CreateDialog + RC templates), no custom window class.
+   All edits happen in an in-memory model; only Apply writes to the
+   registry (HKLM\SOFTWARE\madeByDast\ADpassSvc - elevated via manifest). */
+
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#include <windows.h>
+#include <commctrl.h>
+#include <ntsecapi.h>
+#include <sddl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "resource.h"
+#include "dialogscale.h"
+#include "../common/util.h"
+#include "../common/sids.h"
+#include "../common/rex.h"
+#include "../pwsvc/rules.h"
+
+#ifdef __GNUC__
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#endif
+
+#define APP_REG_ROOT L"SOFTWARE\\madeByDast\\ADpassSvc"
+#define APP_REG_RULES L"SOFTWARE\\madeByDast\\ADpassSvc\\Rules"
+#define APP_REG_POLICIES L"SOFTWARE\\madeByDast\\ADpassSvc\\Policies"
+#define APP_REG_PATTERNS L"SOFTWARE\\madeByDast\\ADpassSvc\\patterns"
+#define APP_REG_KG L"SOFTWARE\\madeByDast\\ADpassSvc\\KnownGroups"
+#define APP_REG_CACHE L"SOFTWARE\\madeByDast\\ADpassSvc\\Cache"
+
+#define MAX_RULES 256
+#define MAX_POLICIES 64
+#define MAX_PATGROUPS 32
+#define MAX_PATVALS 128
+#define MAX_KG 64
+#define NTAB 6
+
+typedef struct {
+    char id[32];
+    char condition[4096];
+    uint32_t weight;
+    char policy[64];
+} GUI_RULE;
+
+typedef struct {
+    char name[64];
+    uint32_t minlength;
+    int upper, lower, digit, special, forbidacc, forbidfull;
+} GUI_POLICY;
+
+typedef struct {
+    char name[64];
+    char regex[512];
+} GUI_PATTERN;
+
+typedef struct {
+    char group[64];
+    int n;
+    GUI_PATTERN vals[MAX_PATVALS];
+} GUI_PATGROUP;
+
+typedef struct {
+    char alias[64];
+    char value[128];
+} GUI_KG;
+
+static GUI_RULE g_rules[MAX_RULES];
+static int g_nrules = 0;
+static GUI_POLICY g_policies[MAX_POLICIES];
+static int g_npolicies = 0;
+static GUI_PATGROUP g_groups[MAX_PATGROUPS];
+static int g_ngroups = 0;
+static GUI_KG g_known[MAX_KG];
+static int g_nknown = 0;
+static DWORD g_maxclients = 32, g_connto = 1000, g_ioto = 2000, g_cacheref = 900;
+
+static int g_dirty = 0;
+static HWND g_main, g_tab;
+static HWND g_tabWnd[NTAB];
+static HINSTANCE g_hInst;
+static int g_suppressEdit = 0;
+
+static int g_selRules = -1, g_selPolicies = -1, g_selGroup = -1, g_selVal = -1, g_selKG = -1;
+
+static adp_sid g_domsid;
+static int g_domsid_ok = 0;
+
+/* ---------------- small helpers ---------------- */
+
+static void Statusf(const wchar_t *fmt, ...)
+{
+    wchar_t buf[1024];
+    va_list ap;
+
+    va_start(ap, fmt);
+    _vsnwprintf(buf, 1023, fmt, ap);
+    va_end(ap);
+    buf[1023] = 0;
+    SetDlgItemTextW(g_main, IDC_STATUS, buf);
+}
+
+static void MarkDirty(void)
+{
+    if (!g_dirty) {
+        g_dirty = 1;
+        Statusf(L"Unsaved changes - use Apply to write them to the registry.");
+    }
+}
+
+static HWND Dlg(int tab, int id)
+{
+    return GetDlgItem(g_tabWnd[tab], id);
+}
+
+static void get_edit_utf8(HWND parent, int id, char *out, size_t cap)
+{
+    wchar_t buf[4096];
+    char *u8 = NULL;
+    size_t n = 0;
+
+    GetDlgItemTextW(parent, id, buf, 4096);
+    out[0] = '\0';
+    if (adp_utf16_to_utf8((const uint16_t *)buf, wcslen(buf), &u8, &n) == 0 && u8) {
+        strncpy(out, u8, cap - 1);
+        out[cap - 1] = '\0';
+        free(u8);
+    }
+}
+
+static void set_edit_utf8(HWND parent, int id, const char *utf8)
+{
+    uint16_t *w = NULL;
+    size_t n = 0;
+
+    if (adp_utf8_to_utf16(utf8, strlen(utf8), &w, &n) == 0 && w) {
+        g_suppressEdit = 1;
+        SetDlgItemTextW(parent, id, (const wchar_t *)w);
+        g_suppressEdit = 0;
+        free(w);
+    }
+}
+
+static int get_edit_uint(HWND parent, int id, uint32_t *out)
+{
+    wchar_t buf[64];
+    unsigned long long v = 0;
+
+    GetDlgItemTextW(parent, id, buf, 64);
+    if (!buf[0])
+        return -1;
+    for (wchar_t *p = buf; *p; p++) {
+        if (*p < L'0' || *p > L'9')
+            return -1;
+        v = v * 10ull + (unsigned long long)(*p - L'0');
+        if (v > 0xFFFFFFFFull)
+            return -1;
+    }
+    *out = (uint32_t)v;
+    return 0;
+}
+
+/* ---------------- registry helpers ---------------- */
+
+static HKEY reg_open_cfg(DWORD access)
+{
+    HKEY k = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, APP_REG_ROOT, 0, access, &k) != ERROR_SUCCESS)
+        return NULL;
+    return k;
+}
+
+static int reg_get_string(const wchar_t *sub, const wchar_t *value, char *out, size_t cap)
+{
+    HKEY k = NULL;
+    wchar_t buf[2048];
+    DWORD size = sizeof(buf), type;
+    char *u8 = NULL;
+    size_t n = 0;
+    int rc = -1;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub, 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, value, NULL, &type, (BYTE *)buf, &size) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ) && size >= 2) {
+            wchar_t *w = buf;
+            if (size / sizeof(wchar_t) > 0 && w[size / sizeof(wchar_t) - 1] == 0)
+                size -= sizeof(wchar_t);
+            if (adp_utf16_to_utf8((const uint16_t *)w, size / sizeof(wchar_t), &u8, &n) == 0 && u8) {
+                strncpy(out, u8, cap - 1);
+                out[cap - 1] = '\0';
+                rc = 0;
+                free(u8);
+            }
+        }
+        RegCloseKey(k);
+    }
+    return rc;
+}
+
+static int reg_write_string(HKEY hk, const wchar_t *value, const char *utf8)
+{
+    uint16_t *w = NULL;
+    size_t n = 0;
+    int rc = -1;
+
+    if (adp_utf8_to_utf16(utf8, strlen(utf8), &w, &n) == 0 && w) {
+        rc = RegSetValueExW(hk, value, 0, REG_SZ, (const BYTE *)w, (DWORD)((n + 1) * sizeof(uint16_t))) == ERROR_SUCCESS ? 0 : -1;
+        free(w);
+    }
+    return rc;
+}
+
+static int reg_write_dword(HKEY hk, const wchar_t *value, DWORD v)
+{
+    return RegSetValueExW(hk, value, 0, REG_DWORD, (const BYTE *)&v, sizeof(DWORD)) == ERROR_SUCCESS ? 0 : -1;
+}
+
+
+/* ---------------- model load ---------------- */
+
+static void gui_load_all(void)
+{
+    HKEY root, sub;
+    wchar_t name[64];
+    DWORD name_len, idx;
+
+    g_nrules = g_npolicies = g_ngroups = g_nknown = 0;
+
+    if ((root = reg_open_cfg(KEY_READ)) == NULL)
+        return;
+
+    if (RegOpenKeyExW(root, L"Rules", 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+        idx = 0;
+        while (g_nrules < MAX_RULES) {
+            HKEY rk;
+            name_len = 64;
+            if (RegEnumKeyExW(sub, idx, name, &name_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            idx++;
+            if (RegOpenKeyExW(sub, name, 0, KEY_READ, &rk) == ERROR_SUCCESS) {
+                wchar_t wcond[4096], wpol[64];
+                DWORD size, type, weight = 0;
+                GUI_RULE *r = &g_rules[g_nrules];
+
+                memset(r, 0, sizeof(GUI_RULE));
+                snprintf(r->id, sizeof(r->id), "%.31ls", name);
+                size = sizeof(wcond);
+                if (RegQueryValueExW(rk, L"Condition", NULL, &type, (BYTE *)wcond, &size) == ERROR_SUCCESS &&
+                    (type == REG_SZ || type == REG_EXPAND_SZ)) {
+                    if (size > sizeof(wcond) - sizeof(wchar_t))
+                        size = sizeof(wcond) - sizeof(wchar_t);
+                    wcond[size / sizeof(wchar_t)] = 0;
+                    {
+                        char *u8 = NULL;
+                        size_t n = 0;
+                        if (adp_utf16_to_utf8((const uint16_t *)wcond, wcslen(wcond), &u8, &n) == 0 && u8) {
+                            strncpy(r->condition, u8, sizeof(r->condition) - 1);
+                            free(u8);
+                        }
+                    }
+                }
+                size = sizeof(weight);
+                if (RegQueryValueExW(rk, L"Weight", NULL, &type, (BYTE *)&weight, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                    r->weight = weight;
+                size = sizeof(wpol);
+                if (RegQueryValueExW(rk, L"Policy", NULL, &type, (BYTE *)wpol, &size) == ERROR_SUCCESS &&
+                    (type == REG_SZ || type == REG_EXPAND_SZ) && wpol[0]) {
+                    if (size > sizeof(wpol) - sizeof(wchar_t))
+                        size = sizeof(wpol) - sizeof(wchar_t);
+                    wpol[size / sizeof(wchar_t)] = 0;
+                    {
+                        char *u8 = NULL;
+                        size_t n = 0;
+                        if (adp_utf16_to_utf8((const uint16_t *)wpol, wcslen(wpol), &u8, &n) == 0 && u8) {
+                            strncpy(r->policy, u8, sizeof(r->policy) - 1);
+                            free(u8);
+                        }
+                    }
+                }
+                RegCloseKey(rk);
+                g_nrules++;
+            }
+        }
+        RegCloseKey(sub);
+    }
+
+    if (RegOpenKeyExW(root, L"Policies", 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+        idx = 0;
+        while (g_npolicies < MAX_POLICIES) {
+            HKEY pk;
+            name_len = 64;
+            if (RegEnumKeyExW(sub, idx, name, &name_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            idx++;
+            if (RegOpenKeyExW(sub, name, 0, KEY_READ, &pk) == ERROR_SUCCESS) {
+                GUI_POLICY *p = &g_policies[g_npolicies];
+                DWORD v = 0, size = sizeof(DWORD), type;
+
+                memset(p, 0, sizeof(GUI_POLICY));
+                snprintf(p->name, sizeof(p->name), "%.63ls", name);
+                if (RegQueryValueExW(pk, L"MinLength", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                    p->minlength = v;
+                size = sizeof(DWORD);
+                p->upper = RegQueryValueExW(pk, L"RequireUpper", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
+                size = sizeof(DWORD);
+                p->lower = RegQueryValueExW(pk, L"RequireLower", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
+                size = sizeof(DWORD);
+                p->digit = RegQueryValueExW(pk, L"RequireDigit", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
+                size = sizeof(DWORD);
+                p->special = RegQueryValueExW(pk, L"RequireSpecial", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
+                size = sizeof(DWORD);
+                p->forbidacc = RegQueryValueExW(pk, L"ForbidAccountName", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
+                size = sizeof(DWORD);
+                p->forbidfull = RegQueryValueExW(pk, L"ForbidFullName", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
+                RegCloseKey(pk);
+                g_npolicies++;
+            }
+        }
+        RegCloseKey(sub);
+    }
+
+    if (RegOpenKeyExW(root, L"patterns", 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+        wchar_t gname[64];
+        DWORD gname_len;
+        int gidx = 0;
+
+        while (g_ngroups < MAX_PATGROUPS) {
+            HKEY gk;
+            gname_len = 64;
+            if (RegEnumKeyExW(sub, gidx, gname, &gname_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            gidx++;
+            if (RegOpenKeyExW(sub, gname, 0, KEY_READ, &gk) == ERROR_SUCCESS) {
+                GUI_PATGROUP *g = &g_groups[g_ngroups];
+                wchar_t vname[64];
+                DWORD vname_len;
+                int vidx = 0;
+
+                memset(g, 0, sizeof(GUI_PATGROUP));
+                snprintf(g->group, sizeof(g->group), "%.63ls", gname);
+                while (g->n < MAX_PATVALS) {
+                    BYTE data[1024];
+                    DWORD vtype, vsize = sizeof(data);
+
+                    vname_len = 64;
+                    if (RegEnumValueW(gk, vidx, vname, &vname_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                        break;
+                    vidx++;
+                    if (RegQueryValueExW(gk, vname, NULL, &vtype, data, &vsize) == ERROR_SUCCESS &&
+                        (vtype == REG_SZ || vtype == REG_EXPAND_SZ) && vsize >= 2) {
+                        wchar_t vwide[512];
+                        size_t wn = vsize / sizeof(wchar_t);
+                        char *u8 = NULL;
+                        size_t un = 0;
+                        GUI_PATTERN *pt = &g->vals[g->n];
+                        size_t k;
+
+                        if (wn > 511)
+                            wn = 511;
+                        for (k = 0; k < wn; k++)
+                            vwide[k] = ((wchar_t *)data)[k];
+                        vwide[wn] = 0;
+                        memset(pt, 0, sizeof(GUI_PATTERN));
+                        snprintf(pt->name, sizeof(pt->name), "%.63ls", vname);
+                        if (adp_utf16_to_utf8((const uint16_t *)vwide, wn, &u8, &un) == 0 && u8) {
+                            strncpy(pt->regex, u8, sizeof(pt->regex) - 1);
+                            pt->regex[sizeof(pt->regex) - 1] = '\0';
+                            free(u8);
+                            g->n++;
+                        }
+                    }
+                }
+                RegCloseKey(gk);
+                g_ngroups++;
+            }
+        }
+        RegCloseKey(sub);
+    }
+
+    if (RegOpenKeyExW(root, L"KnownGroups", 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+        idx = 0;
+        while (g_nknown < MAX_KG) {
+            BYTE data[256];
+            DWORD vtype, vsize = sizeof(data);
+
+            name_len = 64;
+            if (RegEnumValueW(sub, idx, name, &name_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            idx++;
+            if (RegQueryValueExW(sub, name, NULL, &vtype, data, &vsize) == ERROR_SUCCESS &&
+                (vtype == REG_SZ || vtype == REG_EXPAND_SZ) && vsize >= 2 && name[0]) {
+                wchar_t *w = (wchar_t *)data;
+                size_t wn = vsize / sizeof(wchar_t);
+                char *u8 = NULL;
+                size_t un = 0;
+                GUI_KG *kg = &g_known[g_nknown];
+                wchar_t vwide[128];
+                size_t k;
+
+                if (wn > 127)
+                    wn = 127;
+                for (k = 0; k < wn; k++)
+                    vwide[k] = w[k];
+                vwide[wn] = 0;
+                memset(kg, 0, sizeof(GUI_KG));
+                snprintf(kg->alias, sizeof(kg->alias), "%.63ls", name);
+                if (adp_utf16_to_utf8((const uint16_t *)vwide, wn, &u8, &un) == 0 && u8) {
+                    strncpy(kg->value, u8, sizeof(kg->value) - 1);
+                    kg->value[sizeof(kg->value) - 1] = '\0';
+                    free(u8);
+                    g_nknown++;
+                }
+            }
+        }
+        RegCloseKey(sub);
+    }
+
+    {
+        HKEY cfg = reg_open_cfg(KEY_READ);
+        if (cfg) {
+            DWORD v = 0, size = sizeof(DWORD), type;
+            if (RegQueryValueExW(cfg, L"MaxClients", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                g_maxclients = v;
+            size = sizeof(DWORD);
+            if (RegQueryValueExW(cfg, L"ConnectTimeoutMs", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                g_connto = v;
+            size = sizeof(DWORD);
+            if (RegQueryValueExW(cfg, L"IoTimeoutMs", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                g_ioto = v;
+            size = sizeof(DWORD);
+            if (RegQueryValueExW(cfg, L"CacheRefreshSec", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                g_cacheref = v;
+            RegCloseKey(cfg);
+        }
+    }
+
+    RegCloseKey(root);
+}
+
+/* ---------------- callbacks for the rule engine ---------------- */
+
+static int gui_alias_resolver(void *user, const char *alias, adp_sid *out)
+{
+    int i;
+    (void)user;
+    for (i = 0; i < g_nknown; i++) {
+        if (adp_ci_eq(g_known[i].alias, alias)) {
+            if (g_known[i].value[0] == 'S')
+                return adp_sid_from_string(g_known[i].value, out);
+            {
+                uint32_t rid = 0;
+                const char *p;
+                if (!g_domsid_ok)
+                    return -1;
+                for (p = g_known[i].value; *p; p++)
+                    rid = rid * 10 + (uint32_t)(*p - '0');
+                return adp_sid_from_domain_rid(&g_domsid, rid, out);
+            }
+        }
+    }
+    return -1;
+}
+
+static int gui_notlike_cb(void *user, const char *group, const char *pwd, const char **matched)
+{
+    int i, k;
+    (void)user;
+    for (i = 0; i < g_ngroups; i++) {
+        if (!adp_ci_eq(g_groups[i].group, group))
+            continue;
+        for (k = 0; k < g_groups[i].n; k++) {
+            char err[128];
+            rex_t *r = rex_compile(g_groups[i].vals[k].regex, REX_NOCASE, err, sizeof(err));
+            int hit;
+            if (!r)
+                continue;
+            hit = rex_search(r, pwd, (int)strlen(pwd));
+            rex_free(r);
+            if (hit) {
+                if (matched)
+                    *matched = g_groups[i].vals[k].name;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void gui_load_domain_sid(void)
+{
+    char s[128];
+
+    if (reg_get_string(APP_REG_CACHE, L"DomainSid", s, sizeof(s)) == 0 &&
+        adp_sid_from_string(s, &g_domsid) == 0) {
+        g_domsid_ok = 1;
+        return;
+    }
+    {
+        LSA_OBJECT_ATTRIBUTES oa;
+        LSA_HANDLE policy = NULL;
+        PPOLICY_ACCOUNT_DOMAIN_INFO info = NULL;
+        NTSTATUS status;
+        DWORD len;
+
+        memset(&oa, 0, sizeof(oa));
+        status = LsaOpenPolicy(NULL, &oa, POLICY_VIEW_LOCAL_INFORMATION, &policy);
+        if (status == 0) {
+            status = LsaQueryInformationPolicy(policy, PolicyAccountDomainInformation, (PVOID *)&info);
+            if (status == 0 && info && info->DomainSid) {
+                len = GetSidLengthRequired((UCHAR)(*GetSidSubAuthorityCount(info->DomainSid)));
+                if (adp_sid_from_binary((const uint8_t *)info->DomainSid, len, &g_domsid) == 0)
+                    g_domsid_ok = 1;
+            }
+            if (info)
+                LsaFreeMemory(info);
+            LsaClose(policy);
+        }
+    }
+}
+
+/* ---------------- apply (validation + write) ---------------- */
+
+static void rules_list_rebuild(void);
+static void policies_list_rebuild(void);
+static void patterns_rebuild(void);
+static void kg_list_rebuild(void);
+static void service_fields_load(void);
+static void rules_load_ui(int idx);
+
+static int gui_validate(char *err, size_t errsz)
+{
+    int i, k;
+    char perr[128];
+
+    for (i = 0; i < g_nrules; i++) {
+        adp_node *ast;
+        if (g_rules[i].weight > 0xFFFFFFFFu)
+            { snprintf(err, errsz, "rule %s: invalid weight", g_rules[i].id); return -1; }
+        ast = adp_parse_condition(g_rules[i].condition, perr, sizeof(perr));
+        if (!ast) {
+            snprintf(err, errsz, "rule %s: %s", g_rules[i].id, perr);
+            return -1;
+        }
+        adp_node_free(ast);
+        if (g_rules[i].policy[0]) {
+            int found = 0;
+            for (k = 0; k < g_npolicies; k++)
+                if (adp_ci_eq(g_policies[k].name, g_rules[i].policy))
+                    found = 1;
+            if (!found) {
+                snprintf(err, errsz, "rule %s references missing policy '%s'", g_rules[i].id, g_rules[i].policy);
+                return -1;
+            }
+        }
+    }
+    for (i = 0; i < g_npolicies; i++) {
+        if (g_policies[i].minlength > 65535) {
+            snprintf(err, errsz, "policy %s: MinLength > 65535", g_policies[i].name);
+            return -1;
+        }
+    }
+    for (i = 0; i < g_ngroups; i++) {
+        for (k = 0; k < g_groups[i].n; k++) {
+            char rerr[128];
+            rex_t *r = rex_compile(g_groups[i].vals[k].regex, REX_NOCASE, rerr, sizeof(rerr));
+            if (!r) {
+                snprintf(err, errsz, "pattern %s/%s: %s", g_groups[i].group, g_groups[i].vals[k].name, rerr);
+                return -1;
+            }
+            rex_free(r);
+        }
+    }
+    for (i = 0; i < g_nknown; i++) {
+        if (strchr(g_known[i].value, 'S') == g_known[i].value) {
+            adp_sid tmp;
+            if (adp_sid_from_string(g_known[i].value, &tmp) != 0) {
+                snprintf(err, errsz, "known group %s: invalid SID", g_known[i].alias);
+                return -1;
+            }
+            adp_sid_free(&tmp);
+        } else {
+            for (const char *p = g_known[i].value; *p; p++)
+                if (*p < '0' || *p > '9') {
+                    snprintf(err, errsz, "known group %s: value must be a RID (digits) or full SID", g_known[i].alias);
+                    return -1;
+                }
+        }
+    }
+    if (g_maxclients < 1 || g_maxclients > 1024) {
+        snprintf(err, errsz, "MaxClients out of range (1-1024)");
+        return -1;
+    }
+    if (g_connto < 100 || g_connto > 60000 || g_ioto < 100 || g_ioto > 60000) {
+        snprintf(err, errsz, "timeouts out of range (100-60000)");
+        return -1;
+    }
+    if (g_cacheref < 30 || g_cacheref > 86400) {
+        snprintf(err, errsz, "CacheRefreshSec out of range (30-86400)");
+        return -1;
+    }
+    if (g_nrules == 0) {
+        snprintf(err, errsz, "WARNING: no rules defined - the service will fail open (stock AD applies)");
+    }
+    return 0;
+}
+
+static void reg_write_all(void)
+{
+    HKEY root;
+    DWORD disp;
+    int i, k;
+    wchar_t keyname[64];
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, APP_REG_RULES, 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disp) == ERROR_SUCCESS) {
+        RegDeleteTreeW(root, NULL);
+        for (i = 0; i < g_nrules; i++) {
+            HKEY rk;
+            _snwprintf(keyname, 64, L"%02u", (unsigned)(i + 1));
+            if (RegCreateKeyExW(root, keyname, 0, NULL, REG_OPTION_NON_VOLATILE,
+                                KEY_SET_VALUE, NULL, &rk, &disp) == ERROR_SUCCESS) {
+                reg_write_string(rk, L"Condition", g_rules[i].condition);
+                reg_write_dword(rk, L"Weight", g_rules[i].weight);
+                if (g_rules[i].policy[0])
+                    reg_write_string(rk, L"Policy", g_rules[i].policy);
+                RegCloseKey(rk);
+            }
+        }
+        RegCloseKey(root);
+    }
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, APP_REG_POLICIES, 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disp) == ERROR_SUCCESS) {
+        RegDeleteTreeW(root, NULL);
+        for (i = 0; i < g_npolicies; i++) {
+            HKEY pk;
+            {
+                uint16_t *w = NULL;
+                size_t n = 0;
+                if (adp_utf8_to_utf16(g_policies[i].name, strlen(g_policies[i].name), &w, &n) == 0 && w) {
+                    RegCreateKeyExW(root, (const wchar_t *)w, 0, NULL, REG_OPTION_NON_VOLATILE,
+                                    KEY_SET_VALUE, NULL, &pk, &disp);
+                    free(w);
+                } else
+                    continue;
+            }
+            reg_write_dword(pk, L"MinLength", g_policies[i].minlength);
+            reg_write_dword(pk, L"RequireUpper", g_policies[i].upper ? 1 : 0);
+            reg_write_dword(pk, L"RequireLower", g_policies[i].lower ? 1 : 0);
+            reg_write_dword(pk, L"RequireDigit", g_policies[i].digit ? 1 : 0);
+            reg_write_dword(pk, L"RequireSpecial", g_policies[i].special ? 1 : 0);
+            reg_write_dword(pk, L"ForbidAccountName", g_policies[i].forbidacc ? 1 : 0);
+            reg_write_dword(pk, L"ForbidFullName", g_policies[i].forbidfull ? 1 : 0);
+            RegCloseKey(pk);
+        }
+        RegCloseKey(root);
+    }
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, APP_REG_PATTERNS, 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disp) == ERROR_SUCCESS) {
+        RegDeleteTreeW(root, NULL);
+        for (i = 0; i < g_ngroups; i++) {
+            HKEY gk;
+            uint16_t *gw = NULL;
+            size_t gn = 0;
+            if (adp_utf8_to_utf16(g_groups[i].group, strlen(g_groups[i].group), &gw, &gn) != 0 || !gw)
+                continue;
+            if (RegCreateKeyExW(root, (const wchar_t *)gw, 0, NULL, REG_OPTION_NON_VOLATILE,
+                                KEY_SET_VALUE, NULL, &gk, &disp) == ERROR_SUCCESS) {
+                for (k = 0; k < g_groups[i].n; k++) {
+                    uint16_t *nw = NULL;
+                    size_t nn = 0;
+                    if (adp_utf8_to_utf16(g_groups[i].vals[k].name, strlen(g_groups[i].vals[k].name), &nw, &nn) == 0 && nw) {
+                        reg_write_string(gk, (const wchar_t *)nw, g_groups[i].vals[k].regex);
+                        free(nw);
+                    }
+                }
+                RegCloseKey(gk);
+            }
+            free(gw);
+        }
+        RegCloseKey(root);
+    }
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, APP_REG_KG, 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disp) == ERROR_SUCCESS) {
+        RegDeleteTreeW(root, NULL);
+        for (i = 0; i < g_nknown; i++) {
+            uint16_t *aw = NULL, *vw = NULL;
+            size_t an = 0, vn = 0;
+            if (adp_utf8_to_utf16(g_known[i].alias, strlen(g_known[i].alias), &aw, &an) == 0 && aw &&
+                adp_utf8_to_utf16(g_known[i].value, strlen(g_known[i].value), &vw, &vn) == 0 && vw)
+                RegSetValueExW(root, (const wchar_t *)aw, 0, REG_SZ, (const BYTE *)vw, (DWORD)((vn + 1) * sizeof(uint16_t)));
+            free(aw);
+            free(vw);
+        }
+        RegCloseKey(root);
+    }
+
+    if ((root = reg_open_cfg(KEY_SET_VALUE)) != NULL) {
+        reg_write_dword(root, L"MaxClients", g_maxclients);
+        reg_write_dword(root, L"ConnectTimeoutMs", g_connto);
+        reg_write_dword(root, L"IoTimeoutMs", g_ioto);
+        reg_write_dword(root, L"CacheRefreshSec", g_cacheref);
+        RegCloseKey(root);
+    }
+}
+
+/* ---------------- tabs: list rebuild + UI sync ---------------- */
+
+static wchar_t *rule_display(int i)
+{
+    static wchar_t buf[512];
+    char head[96];
+    size_t n = strlen(g_rules[i].condition);
+
+    strncpy(head, g_rules[i].condition, sizeof(head) - 1);
+    head[sizeof(head) - 1] = '\0';
+    if (n > 60)
+        strcpy(head + 57, "...");
+    _snwprintf(buf, 512, L"%02u  W=%-6u %hs", (unsigned)(i + 1), g_rules[i].weight, head);
+    buf[511] = 0;
+    return buf;
+}
+
+static void rules_list_rebuild(void)
+{
+    int i;
+    HWND lb = Dlg(0, IDC_R_LIST);
+
+    g_suppressEdit = 1;
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    for (i = 0; i < g_nrules; i++)
+        SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)rule_display(i));
+    if (g_selRules >= 0 && g_selRules < g_nrules)
+        SendMessageW(lb, LB_SETCURSEL, g_selRules, 0);
+    g_suppressEdit = 0;
+}
+
+static void rules_load_ui(int idx)
+{
+    g_suppressEdit = 1;
+    if (idx < 0 || idx >= g_nrules) {
+        SetWindowTextW(Dlg(0, IDC_R_COND), L"");
+        SetWindowTextW(Dlg(0, IDC_R_WEIGHT), L"");
+        SendMessageW(Dlg(0, IDC_R_POLICY), CB_SETCURSEL, (WPARAM)-1, 0);
+    } else {
+        set_edit_utf8(g_tabWnd[0], IDC_R_COND, g_rules[idx].condition);
+        wchar_t w[32];
+        _snwprintf(w, 32, L"%u", g_rules[idx].weight);
+        SetWindowTextW(Dlg(0, IDC_R_WEIGHT), w);
+        {
+            HWND cb = Dlg(0, IDC_R_POLICY);
+            if (g_rules[idx].policy[0]) {
+                uint16_t *w = NULL;
+                size_t n = 0;
+                if (adp_utf8_to_utf16(g_rules[idx].policy, strlen(g_rules[idx].policy), &w, &n) == 0 && w) {
+                    SendMessageW(cb, WM_SETTEXT, 0, (LPARAM)w);
+                    free(w);
+                }
+            } else
+                SendMessageW(cb, WM_SETTEXT, 0, (LPARAM)L"");
+        }
+    }
+    g_suppressEdit = 0;
+}
+
+static void rules_save_ui(int idx)
+{
+    char cond[4096], pol[64];
+    uint32_t w = 0;
+
+    if (idx < 0 || idx >= g_nrules)
+        return;
+    get_edit_utf8(g_tabWnd[0], IDC_R_COND, cond, sizeof(cond));
+    snprintf(g_rules[idx].condition, sizeof(g_rules[idx].condition), "%s", cond);
+    if (get_edit_uint(g_tabWnd[0], IDC_R_WEIGHT, &w) == 0)
+        g_rules[idx].weight = w;
+    {
+        wchar_t txt[128];
+        char *u8 = NULL;
+        size_t n = 0;
+        GetDlgItemTextW(g_tabWnd[0], IDC_R_POLICY, txt, 128);
+        pol[0] = '\0';
+        if (txt[0] && _wcsicmp(txt, L"(none)") != 0 &&
+            adp_utf16_to_utf8((const uint16_t *)txt, wcslen(txt), &u8, &n) == 0 && u8) {
+            snprintf(pol, sizeof(pol), "%s", u8);
+            free(u8);
+        }
+        snprintf(g_rules[idx].policy, sizeof(g_rules[idx].policy), "%s", pol);
+    }
+}
+
+static void policy_combo_rebuild(void)
+{
+    HWND cb = Dlg(0, IDC_R_POLICY);
+    int i;
+
+    g_suppressEdit = 1;
+    SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"(none)");
+    for (i = 0; i < g_npolicies; i++) {
+        uint16_t *w = NULL;
+        size_t n = 0;
+        if (adp_utf8_to_utf16(g_policies[i].name, strlen(g_policies[i].name), &w, &n) == 0 && w) {
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)w);
+            free(w);
+        }
+    }
+    g_suppressEdit = 0;
+}
+
+static void policies_list_rebuild(void)
+{
+    int i;
+    HWND lb = Dlg(1, IDC_P_LIST);
+
+    g_suppressEdit = 1;
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    for (i = 0; i < g_npolicies; i++) {
+        uint16_t *w = NULL;
+        size_t n = 0;
+        if (adp_utf8_to_utf16(g_policies[i].name, strlen(g_policies[i].name), &w, &n) == 0 && w) {
+            SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)w);
+            free(w);
+        }
+    }
+    if (g_selPolicies >= 0 && g_selPolicies < g_npolicies)
+        SendMessageW(lb, LB_SETCURSEL, g_selPolicies, 0);
+    g_suppressEdit = 0;
+}
+
+static void policies_load_ui(int idx)
+{
+    g_suppressEdit = 1;
+    if (idx < 0 || idx >= g_npolicies) {
+        set_edit_utf8(g_tabWnd[1], IDC_P_MINLEN, "");
+        CheckDlgButton(g_tabWnd[1], IDC_P_UPPER, BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_LOWER, BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_DIGIT, BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_SPECIAL, BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_FACC, BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_FFULL, BST_UNCHECKED);
+    } else {
+        GUI_POLICY *p = &g_policies[idx];
+        wchar_t w[32];
+        set_edit_utf8(g_tabWnd[1], IDC_P_MINLEN, "");
+        _snwprintf(w, 32, L"%u", p->minlength);
+        SetWindowTextW(Dlg(1, IDC_P_MINLEN), w);
+        CheckDlgButton(g_tabWnd[1], IDC_P_UPPER, p->upper ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_LOWER, p->lower ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_DIGIT, p->digit ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_SPECIAL, p->special ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_FACC, p->forbidacc ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(g_tabWnd[1], IDC_P_FFULL, p->forbidfull ? BST_CHECKED : BST_UNCHECKED);
+    }
+    g_suppressEdit = 0;
+}
+
+static void policies_save_ui(int idx)
+{
+    GUI_POLICY *p;
+    uint32_t v = 0;
+
+    if (idx < 0 || idx >= g_npolicies)
+        return;
+    p = &g_policies[idx];
+    if (get_edit_uint(g_tabWnd[1], IDC_P_MINLEN, &v) == 0)
+        p->minlength = v;
+    p->upper = IsDlgButtonChecked(g_tabWnd[1], IDC_P_UPPER) == BST_CHECKED;
+    p->lower = IsDlgButtonChecked(g_tabWnd[1], IDC_P_LOWER) == BST_CHECKED;
+    p->digit = IsDlgButtonChecked(g_tabWnd[1], IDC_P_DIGIT) == BST_CHECKED;
+    p->special = IsDlgButtonChecked(g_tabWnd[1], IDC_P_SPECIAL) == BST_CHECKED;
+    p->forbidacc = IsDlgButtonChecked(g_tabWnd[1], IDC_P_FACC) == BST_CHECKED;
+    p->forbidfull = IsDlgButtonChecked(g_tabWnd[1], IDC_P_FFULL) == BST_CHECKED;
+}
+
+static void kg_list_rebuild(void);
+
+static void patterns_load_values(void)
+{
+    HWND lv = Dlg(2, IDC_V_LIST);
+    int i;
+
+    g_suppressEdit = 1;
+    ListView_DeleteAllItems(lv);
+    if (g_selGroup >= 0 && g_selGroup < g_ngroups) {
+        for (i = 0; i < g_groups[g_selGroup].n; i++) {
+            LVITEMW it;
+            uint16_t *nw = NULL, *rw = NULL;
+            size_t nn = 0, rn = 0;
+            memset(&it, 0, sizeof(it));
+            it.mask = LVIF_TEXT;
+            it.iItem = i;
+            if (adp_utf8_to_utf16(g_groups[g_selGroup].vals[i].name, strlen(g_groups[g_selGroup].vals[i].name), &nw, &nn) == 0 && nw) {
+                it.pszText = nw;
+                ListView_InsertItem(lv, &it);
+                free(nw);
+            }
+            if (adp_utf8_to_utf16(g_groups[g_selGroup].vals[i].regex, strlen(g_groups[g_selGroup].vals[i].regex), &rw, &rn) == 0 && rw) {
+                ListView_SetItemText(lv, i, 1, rw);
+                free(rw);
+            }
+        }
+    }
+    if (g_selVal >= 0 && g_selVal < ListView_GetItemCount(lv)) {
+        ListView_SetItemState(lv, g_selVal, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    }
+    g_suppressEdit = 0;
+}
+
+static void patterns_rebuild(void)
+{
+    int i;
+    HWND lb = Dlg(2, IDC_G_LIST);
+
+    g_suppressEdit = 1;
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    for (i = 0; i < g_ngroups; i++) {
+        uint16_t *w = NULL;
+        size_t n = 0;
+        if (adp_utf8_to_utf16(g_groups[i].group, strlen(g_groups[i].group), &w, &n) == 0 && w) {
+            SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)w);
+            free(w);
+        }
+    }
+    if (g_selGroup >= 0 && g_selGroup < g_ngroups)
+        SendMessageW(lb, LB_SETCURSEL, g_selGroup, 0);
+    g_suppressEdit = 0;
+    patterns_load_values();
+}
+
+static void kg_list_rebuild(void)
+{
+    HWND lv = Dlg(3, IDC_K_LIST);
+    int i;
+
+    g_suppressEdit = 1;
+    ListView_DeleteAllItems(lv);
+    for (i = 0; i < g_nknown; i++) {
+        LVITEMW it;
+        uint16_t *aw = NULL, *vw = NULL;
+        size_t an = 0, vn = 0;
+        memset(&it, 0, sizeof(it));
+        it.mask = LVIF_TEXT;
+        it.iItem = i;
+        if (adp_utf8_to_utf16(g_known[i].alias, strlen(g_known[i].alias), &aw, &an) == 0 && aw) {
+            it.pszText = aw;
+            ListView_InsertItem(lv, &it);
+            free(aw);
+        }
+        if (adp_utf8_to_utf16(g_known[i].value, strlen(g_known[i].value), &vw, &vn) == 0 && vw) {
+            ListView_SetItemText(lv, i, 1, vw);
+            free(vw);
+        }
+    }
+    if (g_selKG >= 0 && g_selKG < g_nknown)
+        ListView_SetItemState(lv, g_selKG, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    g_suppressEdit = 0;
+}
+
+static void service_fields_load(void)
+{
+    wchar_t w[32];
+    g_suppressEdit = 1;
+    _snwprintf(w, 32, L"%u", g_maxclients);
+    SetWindowTextW(Dlg(4, IDC_S_MAXCLIENTS), w);
+    _snwprintf(w, 32, L"%u", g_connto);
+    SetWindowTextW(Dlg(4, IDC_S_CONNTIMEOUT), w);
+    _snwprintf(w, 32, L"%u", g_ioto);
+    SetWindowTextW(Dlg(4, IDC_S_IOTIMEOUT), w);
+    _snwprintf(w, 32, L"%u", g_cacheref);
+    SetWindowTextW(Dlg(4, IDC_S_CACHEREF), w);
+    g_suppressEdit = 0;
+}
+
+static void test_tab_load(void)
+{
+    wchar_t w[128];
+    g_suppressEdit = 1;
+    if (g_domsid_ok) {
+        LPSTR s = NULL;
+        if (ConvertSidToStringSidA((PSID)g_domsid.bytes, &s)) {
+            {
+                size_t i, n = strlen(s);
+                for (i = 0; i < n && i < 127; i++)
+                    w[i] = (wchar_t)(unsigned char)s[i];
+                w[i] = 0;
+            }
+            SetWindowTextW(Dlg(5, IDC_T_DOMAIN), w);
+            LocalFree(s);
+        }
+    }
+    g_suppressEdit = 0;
+}
+
+static void rules_selection_changed(int newIdx)
+{
+    rules_save_ui(g_selRules);
+    g_selRules = newIdx;
+    rules_load_ui(g_selRules);
+}
+
+static void policies_selection_changed(int newIdx)
+{
+    policies_save_ui(g_selPolicies);
+    g_selPolicies = newIdx;
+    policies_load_ui(g_selPolicies);
+}
+
+static void patterns_group_changed(int newIdx)
+{
+    g_selGroup = newIdx;
+    g_selVal = -1;
+    patterns_rebuild();
+    set_edit_utf8(g_tabWnd[2], IDC_V_NAME, "");
+    set_edit_utf8(g_tabWnd[2], IDC_V_REGEX, "");
+}
+
+static void kg_selection_changed(int newIdx)
+{
+    g_selKG = newIdx;
+    kg_list_rebuild();
+    if (newIdx >= 0 && newIdx < g_nknown) {
+        set_edit_utf8(g_tabWnd[3], IDC_K_NAME, g_known[newIdx].alias);
+        set_edit_utf8(g_tabWnd[3], IDC_K_VALUE, g_known[newIdx].value);
+    } else {
+        set_edit_utf8(g_tabWnd[3], IDC_K_NAME, "");
+        set_edit_utf8(g_tabWnd[3], IDC_K_VALUE, "");
+    }
+}
+
+/* ---------------- apply ---------------- */
+
+static void gui_save_all_ui(void)
+{
+    rules_save_ui(g_selRules);
+    policies_save_ui(g_selPolicies);
+}
+
+static void gui_apply(void)
+{
+    char err[256];
+
+    gui_save_all_ui();
+    if (gui_validate(err, sizeof(err)) != 0) {
+        Statusf(L"NOT applied: %hs", err);
+        return;
+    }
+    reg_write_all();
+    g_dirty = 0;
+    rules_list_rebuild();
+    policy_combo_rebuild();
+    policies_list_rebuild();
+    patterns_rebuild();
+    kg_list_rebuild();
+    rules_load_ui(g_selRules);
+    Statusf(L"Applied - ADpassSvc picks the changes up live (no restart needed).");
+}
+
+/* ---------------- tab switching ---------------- */
+
+static void switch_tab(int n)
+{
+    int i;
+
+    for (i = 0; i < NTAB; i++)
+        ShowWindow(g_tabWnd[i], i == n ? SW_SHOW : SW_HIDE);
+    TabCtrl_SetCurSel(g_tab, n);
+}
+
+/* ---------------- dialog procedures ---------------- */
+
+static INT_PTR CALLBACK rules_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    (void)h;
+    switch (msg) {
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_R_COND:
+            if (HIWORD(wp) == EN_CHANGE)
+                MarkDirty();
+            break;
+        case IDC_R_WEIGHT:
+            if (HIWORD(wp) == EN_CHANGE) {
+                MarkDirty();
+                {
+                    uint32_t v;
+                    if (get_edit_uint(h, IDC_R_WEIGHT, &v) != 0)
+                        Statusf(L"Weight must be a decimal number (0-4294967295).");
+                }
+            }
+            break;
+        case IDC_R_POLICY:
+            if (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_EDITCHANGE)
+                MarkDirty();
+            break;
+        case IDC_R_ADD:
+            if (g_nrules < MAX_RULES) {
+                memset(&g_rules[g_nrules], 0, sizeof(GUI_RULE));
+                snprintf(g_rules[g_nrules].id, sizeof(g_rules[g_nrules].id), "%02u", (unsigned)(g_nrules + 1));
+                g_nrules++;
+                g_selRules = g_nrules - 1;
+                rules_list_rebuild();
+                rules_load_ui(g_selRules);
+                MarkDirty();
+            } else
+                Statusf(L"Rule limit (%d) reached.", MAX_RULES);
+            break;
+        case IDC_R_DEL:
+            if (g_selRules >= 0 && g_selRules < g_nrules) {
+                memmove(&g_rules[g_selRules], &g_rules[g_selRules + 1],
+                        sizeof(GUI_RULE) * (size_t)(g_nrules - g_selRules - 1));
+                g_nrules--;
+                if (g_selRules >= g_nrules)
+                    g_selRules = g_nrules - 1;
+                rules_list_rebuild();
+                rules_load_ui(g_selRules);
+                MarkDirty();
+            }
+            break;
+        case IDC_R_UP:
+            if (g_selRules > 0) {
+                GUI_RULE t = g_rules[g_selRules];
+                g_rules[g_selRules] = g_rules[g_selRules - 1];
+                g_rules[g_selRules - 1] = t;
+                g_selRules--;
+                rules_list_rebuild();
+                MarkDirty();
+            }
+            break;
+        case IDC_R_DOWN:
+            if (g_selRules >= 0 && g_selRules < g_nrules - 1) {
+                GUI_RULE t = g_rules[g_selRules];
+                g_rules[g_selRules] = g_rules[g_selRules + 1];
+                g_rules[g_selRules + 1] = t;
+                g_selRules++;
+                rules_list_rebuild();
+                MarkDirty();
+            }
+            break;
+        case IDC_R_LIST:
+            if (HIWORD(wp) == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(Dlg(0, IDC_R_LIST), LB_GETCURSEL, 0, 0);
+                if (sel != LB_ERR && sel != g_selRules)
+                    rules_selection_changed(sel);
+            }
+            break;
+        case IDC_R_CHECK: {
+            char cond[4096], perr[128];
+            adp_node *ast;
+            get_edit_utf8(h, IDC_R_COND, cond, sizeof(cond));
+            ast = adp_parse_condition(cond, perr, sizeof(perr));
+            if (ast) {
+                adp_node_free(ast);
+                Statusf(L"Condition syntax OK.");
+            } else
+                Statusf(L"Condition error: %hs", perr);
+            break;
+        }
+        case IDC_R_TOTEST: {
+            char cond[4096];
+            get_edit_utf8(h, IDC_R_COND, cond, sizeof(cond));
+            set_edit_utf8(g_tabWnd[5], IDC_T_COND, cond);
+            switch_tab(5);
+            Statusf(L"Condition copied to the Test tab.");
+            break;
+        }
+        }
+        break;
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    (void)h;
+    switch (msg) {
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_P_LIST:
+            if (HIWORD(wp) == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(Dlg(1, IDC_P_LIST), LB_GETCURSEL, 0, 0);
+                if (sel != LB_ERR && sel != g_selPolicies)
+                    policies_selection_changed(sel);
+            }
+            break;
+        case IDC_P_MINLEN:
+            if (HIWORD(wp) == EN_CHANGE)
+                MarkDirty();
+            break;
+        case IDC_P_UPPER: case IDC_P_LOWER: case IDC_P_DIGIT:
+        case IDC_P_SPECIAL: case IDC_P_FACC: case IDC_P_FFULL:
+            if (HIWORD(wp) == BN_CLICKED)
+                MarkDirty();
+            break;
+        case IDC_P_ADD: {
+            char name[64];
+            int i, exists = 0;
+            get_edit_utf8(h, IDC_P_NAME, name, sizeof(name));
+            if (!name[0]) {
+                Statusf(L"Enter a policy name first.");
+                break;
+            }
+            for (i = 0; i < g_npolicies; i++)
+                if (adp_ci_eq(g_policies[i].name, name))
+                    exists = 1;
+            if (exists) {
+                Statusf(L"Policy '%hs' already exists.", name);
+                break;
+            }
+            if (g_npolicies < MAX_POLICIES) {
+                memset(&g_policies[g_npolicies], 0, sizeof(GUI_POLICY));
+                snprintf(g_policies[g_npolicies].name, sizeof(g_policies[g_npolicies].name), "%s", name);
+                g_npolicies++;
+                g_selPolicies = g_npolicies - 1;
+                policies_list_rebuild();
+                policies_load_ui(g_selPolicies);
+                policy_combo_rebuild();
+                MarkDirty();
+            } else
+                Statusf(L"Policy limit (%d) reached.", MAX_POLICIES);
+            break;
+        }
+        case IDC_P_DEL: {
+            int i, refs = 0;
+            if (g_selPolicies < 0 || g_selPolicies >= g_npolicies)
+                break;
+            for (i = 0; i < g_nrules; i++)
+                if (g_rules[i].policy[0] && adp_ci_eq(g_rules[i].policy, g_policies[g_selPolicies].name))
+                    refs++;
+            if (refs > 0) {
+                Statusf(L"Policy is still referenced by %d rule(s) - remove the references first.", refs);
+                break;
+            }
+            memmove(&g_policies[g_selPolicies], &g_policies[g_selPolicies + 1],
+                    sizeof(GUI_POLICY) * (size_t)(g_npolicies - g_selPolicies - 1));
+            g_npolicies--;
+            if (g_selPolicies >= g_npolicies)
+                g_selPolicies = g_npolicies - 1;
+            policies_list_rebuild();
+            policies_load_ui(g_selPolicies);
+            policy_combo_rebuild();
+            MarkDirty();
+            break;
+        }
+        }
+        break;
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    (void)h;
+    switch (msg) {
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->idFrom == IDC_V_LIST && nm->code == LVN_ITEMCHANGED) {
+            NMLISTVIEW *nml = (NMLISTVIEW *)lp;
+            if (nml->uNewState & LVIS_SELECTED) {
+                g_selVal = nml->iItem;
+                if (g_selGroup >= 0 && g_selVal < g_groups[g_selGroup].n) {
+                    set_edit_utf8(h, IDC_V_NAME, g_groups[g_selGroup].vals[g_selVal].name);
+                    set_edit_utf8(h, IDC_V_REGEX, g_groups[g_selGroup].vals[g_selVal].regex);
+                }
+            }
+        }
+        break;
+    }
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_V_REGEX:
+            if (HIWORD(wp) == EN_CHANGE) {
+                char rx[512], sample[512];
+                char rerr[128];
+                rex_t *r;
+                get_edit_utf8(h, IDC_V_REGEX, rx, sizeof(rx));
+                get_edit_utf8(h, IDC_V_SAMPLE, sample, sizeof(sample));
+                if (!rx[0]) {
+                    Statusf(L"Regex empty.");
+                    break;
+                }
+                r = rex_compile(rx, REX_NOCASE, rerr, sizeof(rerr));
+                if (!r) {
+                    Statusf(L"Regex error: %hs", rerr);
+                    break;
+                }
+                if (sample[0])
+                    Statusf(L"Regex OK - %s the sample password.",
+                            rex_search(r, sample, (int)strlen(sample)) ? "MATCHES" : "does NOT match");
+                else
+                    Statusf(L"Regex OK.");
+                rex_free(r);
+                MarkDirty();
+            }
+            break;
+        case IDC_V_NAME:
+            if (HIWORD(wp) == EN_CHANGE)
+                MarkDirty();
+            break;
+        case IDC_V_SET: {
+            char name[64], rx[512];
+            GUI_PATTERN *pt;
+            int i, found = -1;
+            get_edit_utf8(h, IDC_V_NAME, name, sizeof(name));
+            get_edit_utf8(h, IDC_V_REGEX, rx, sizeof(rx));
+            if (!name[0] || !rx[0]) {
+                Statusf(L"Value name and regex are both required.");
+                break;
+            }
+            {
+                char rerr[128];
+                rex_t *r = rex_compile(rx, REX_NOCASE, rerr, sizeof(rerr));
+                if (!r) {
+                    Statusf(L"Regex error: %hs", rerr);
+                    break;
+                }
+                rex_free(r);
+            }
+            if (g_selGroup < 0 || g_selGroup >= g_ngroups) {
+                Statusf(L"Select a pattern group first.");
+                break;
+            }
+            for (i = 0; i < g_groups[g_selGroup].n; i++)
+                if (adp_ci_eq(g_groups[g_selGroup].vals[i].name, name))
+                    found = i;
+            if (g_selVal >= 0 && g_selVal < g_groups[g_selGroup].n)
+                found = g_selVal;
+            if (found < 0 && g_groups[g_selGroup].n >= MAX_PATVALS) {
+                Statusf(L"Pattern limit (%d) reached for this group.", MAX_PATVALS);
+                break;
+            }
+            if (found < 0) {
+                pt = &g_groups[g_selGroup].vals[g_groups[g_selGroup].n];
+                g_groups[g_selGroup].n++;
+            } else
+                pt = &g_groups[g_selGroup].vals[found];
+            memset(pt, 0, sizeof(GUI_PATTERN));
+            snprintf(pt->name, sizeof(pt->name), "%s", name);
+            snprintf(pt->regex, sizeof(pt->regex), "%s", rx);
+            patterns_load_values();
+            MarkDirty();
+            break;
+        }
+        case IDC_V_DEL:
+            if (g_selGroup >= 0 && g_selGroup < g_ngroups && g_selVal >= 0 && g_selVal < g_groups[g_selGroup].n) {
+                memmove(&g_groups[g_selGroup].vals[g_selVal], &g_groups[g_selGroup].vals[g_selVal + 1],
+                        sizeof(GUI_PATTERN) * (size_t)(g_groups[g_selGroup].n - g_selVal - 1));
+                g_groups[g_selGroup].n--;
+                g_selVal = -1;
+                patterns_load_values();
+                set_edit_utf8(h, IDC_V_NAME, "");
+                set_edit_utf8(h, IDC_V_REGEX, "");
+                MarkDirty();
+            }
+            break;
+        case IDC_G_ADD: {
+            char name[64];
+            int i, exists = 0;
+            get_edit_utf8(h, IDC_G_NAME, name, sizeof(name));
+            if (!name[0]) {
+                Statusf(L"Enter a pattern group name first.");
+                break;
+            }
+            for (i = 0; i < g_ngroups; i++)
+                if (adp_ci_eq(g_groups[i].group, name))
+                    exists = 1;
+            if (exists) {
+                Statusf(L"Group '%hs' already exists.", name);
+                break;
+            }
+            if (g_ngroups < MAX_PATGROUPS) {
+                memset(&g_groups[g_ngroups], 0, sizeof(GUI_PATGROUP));
+                snprintf(g_groups[g_ngroups].group, sizeof(g_groups[g_ngroups].group), "%s", name);
+                g_ngroups++;
+                patterns_group_changed(g_ngroups - 1);
+                MarkDirty();
+            } else
+                Statusf(L"Pattern group limit (%d) reached.", MAX_PATGROUPS);
+            break;
+        }
+        case IDC_G_DEL:
+            if (g_selGroup >= 0 && g_selGroup < g_ngroups) {
+                memmove(&g_groups[g_selGroup], &g_groups[g_selGroup + 1],
+                        sizeof(GUI_PATGROUP) * (size_t)(g_ngroups - g_selGroup - 1));
+                g_ngroups--;
+                g_selGroup = -1;
+                g_selVal = -1;
+                patterns_rebuild();
+                MarkDirty();
+            }
+            break;
+        case IDC_G_LIST:
+            if (HIWORD(wp) == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(Dlg(2, IDC_G_LIST), LB_GETCURSEL, 0, 0);
+                if (sel != LB_ERR && sel != g_selGroup)
+                    patterns_group_changed(sel);
+            }
+            break;
+        case IDC_V_LIST:
+            if (HIWORD(wp) == LBN_SELCHANGE)
+                g_selVal = -1;
+            break;
+        }
+        break;
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    (void)h;
+    switch (msg) {
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->idFrom == IDC_K_LIST && nm->code == LVN_ITEMCHANGED) {
+            NMLISTVIEW *nml = (NMLISTVIEW *)lp;
+            if (nml->uNewState & LVIS_SELECTED) {
+                int sel = nml->iItem;
+                if (sel != g_selKG)
+                    kg_selection_changed(sel);
+            }
+        }
+        break;
+    }
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_K_VALUE:
+            if (HIWORD(wp) == EN_CHANGE) {
+                char v[128];
+                get_edit_utf8(h, IDC_K_VALUE, v, sizeof(v));
+                if (!v[0]) {
+                    Statusf(L"Value empty.");
+                    break;
+                }
+                if (v[0] == 'S') {
+                    adp_sid tmp;
+                    if (adp_sid_from_string(v, &tmp) == 0) {
+                        adp_sid_free(&tmp);
+                        Statusf(L"Full SID OK.");
+                    } else
+                        Statusf(L"Invalid SID string.");
+                } else {
+                    const char *p;
+                    int digits = 1;
+                    unsigned long long rid = 0;
+                    for (p = v; *p; p++)
+                        if (*p < '0' || *p > '9')
+                            digits = 0;
+                        else {
+                            rid = rid * 10 + (unsigned long long)(*p - '0');
+                            if (rid > 0xFFFFFFFFull)
+                                digits = 0;
+                        }
+                    if (!digits) {
+                        Statusf(L"Value must be a RID (digits) or a full SID (S-1-...).");
+                        break;
+                    }
+                    if (g_domsid_ok) {
+                        adp_sid full;
+                        LPSTR s = NULL;
+                        if (adp_sid_from_domain_rid(&g_domsid, (uint32_t)rid, &full) == 0 &&
+                            ConvertSidToStringSidA((PSID)full.bytes, &s)) {
+                            Statusf(L"RID OK - group SID: %hs", s);
+                            LocalFree(s);
+                            adp_sid_free(&full);
+                        }
+                    } else
+                        Statusf(L"RID accepted (domain SID unknown - composed SID not shown).");
+                }
+                MarkDirty();
+            }
+            break;
+        case IDC_K_NAME:
+            if (HIWORD(wp) == EN_CHANGE)
+                MarkDirty();
+            break;
+        case IDC_K_SET: {
+            char alias[64], value[128];
+            int i, found = -1;
+            get_edit_utf8(h, IDC_K_NAME, alias, sizeof(alias));
+            get_edit_utf8(h, IDC_K_VALUE, value, sizeof(value));
+            if (!alias[0] || !value[0]) {
+                Statusf(L"Nice name and value are both required.");
+                break;
+            }
+            for (i = 0; i < g_nknown; i++)
+                if (adp_ci_eq(g_known[i].alias, alias))
+                    found = i;
+            if (g_selKG >= 0 && g_selKG < g_nknown)
+                found = g_selKG;
+            if (found < 0 && g_nknown >= MAX_KG) {
+                Statusf(L"KnownGroups limit (%d) reached.", MAX_KG);
+                break;
+            }
+            if (found < 0) {
+                memset(&g_known[g_nknown], 0, sizeof(GUI_KG));
+                found = g_nknown;
+                g_nknown++;
+            }
+            snprintf(g_known[found].alias, sizeof(g_known[found].alias), "%s", alias);
+            snprintf(g_known[found].value, sizeof(g_known[found].value), "%s", value);
+            kg_list_rebuild();
+            MarkDirty();
+            break;
+        }
+        case IDC_K_DEL:
+            if (g_selKG >= 0 && g_selKG < g_nknown) {
+                Statusf(L"Deleted '%hs'. Note: built-in entries are re-seeded by the service at its next start.",
+                        g_known[g_selKG].alias);
+                memmove(&g_known[g_selKG], &g_known[g_selKG + 1],
+                        sizeof(GUI_KG) * (size_t)(g_nknown - g_selKG - 1));
+                g_nknown--;
+                g_selKG = -1;
+                kg_list_rebuild();
+                set_edit_utf8(h, IDC_K_NAME, "");
+                set_edit_utf8(h, IDC_K_VALUE, "");
+                MarkDirty();
+            }
+            break;
+        }
+        break;
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK service_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    (void)h;
+    switch (msg) {
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_S_MAXCLIENTS:
+            if (HIWORD(wp) == EN_CHANGE) {
+                uint32_t v;
+                MarkDirty();
+                if (get_edit_uint(h, IDC_S_MAXCLIENTS, &v) == 0 && (v < 1 || v > 1024))
+                    Statusf(L"MaxClients out of range (1-1024).");
+            }
+            break;
+        case IDC_S_CONNTIMEOUT:
+            if (HIWORD(wp) == EN_CHANGE) {
+                uint32_t v;
+                MarkDirty();
+                if (get_edit_uint(h, IDC_S_CONNTIMEOUT, &v) == 0 && (v < 100 || v > 60000))
+                    Statusf(L"ConnectTimeoutMs out of range (100-60000).");
+            }
+            break;
+        case IDC_S_IOTIMEOUT:
+            if (HIWORD(wp) == EN_CHANGE) {
+                uint32_t v;
+                MarkDirty();
+                if (get_edit_uint(h, IDC_S_IOTIMEOUT, &v) == 0 && (v < 100 || v > 60000))
+                    Statusf(L"IoTimeoutMs out of range (100-60000).");
+            }
+            break;
+        case IDC_S_CACHEREF:
+            if (HIWORD(wp) == EN_CHANGE) {
+                uint32_t v;
+                MarkDirty();
+                if (get_edit_uint(h, IDC_S_CACHEREF, &v) == 0 && (v < 30 || v > 86400))
+                    Statusf(L"CacheRefreshSec out of range (30-86400).");
+            }
+            break;
+        }
+        break;
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    switch (msg) {
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_T_COPY: {
+            char cond[4096];
+            if (g_selRules >= 0 && g_selRules < g_nrules) {
+                rules_save_ui(g_selRules);
+                set_edit_utf8(h, IDC_T_COND, g_rules[g_selRules].condition);
+                Statusf(L"Condition of rule %hs copied.", g_rules[g_selRules].id);
+            } else {
+                get_edit_utf8(g_tabWnd[0], IDC_R_COND, cond, sizeof(cond));
+                set_edit_utf8(h, IDC_T_COND, cond);
+                Statusf(L"Current condition editor content copied.");
+            }
+            break;
+        }
+        case IDC_T_EVAL: {
+            char cond[4096], pwd[512], groups[1024], dn[512], acc[64], full[128], domain[128];
+            char perr[128], out[2048];
+            adp_node *ast;
+            adp_eval_ctx ctx;
+            adp_rule *rules = NULL;
+            const adp_rule *sel;
+            adp_sid sids[32];
+            int nsids = 0, result;
+
+            get_edit_utf8(h, IDC_T_COND, cond, sizeof(cond));
+            get_edit_utf8(h, IDC_T_PWD, pwd, sizeof(pwd));
+            get_edit_utf8(h, IDC_T_GROUPS, groups, sizeof(groups));
+            get_edit_utf8(h, IDC_T_DN, dn, sizeof(dn));
+            get_edit_utf8(h, IDC_T_ACC, acc, sizeof(acc));
+            get_edit_utf8(h, IDC_T_FULL, full, sizeof(full));
+            get_edit_utf8(h, IDC_T_DOMAIN, domain, sizeof(domain));
+
+            ast = adp_parse_condition(cond, perr, sizeof(perr));
+            if (!ast) {
+                snprintf(out, sizeof(out), "PARSE ERROR: %s", perr);
+                SetWindowTextW(Dlg(5, IDC_T_OUT), (const wchar_t *)L"");
+                {
+                    uint16_t *w = NULL;
+                    size_t n = 0;
+                    if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
+                        SetWindowTextW(Dlg(5, IDC_T_OUT), (const wchar_t *)w);
+                        free(w);
+                    }
+                }
+                Statusf(L"Condition parse error - see result field.");
+                break;
+            }
+            if (groups[0]) {
+                char buf[1024], *p;
+                snprintf(buf, sizeof(buf), "%s", groups);
+                for (p = strtok(buf, ","); p && nsids < 32; p = strtok(NULL, ",")) {
+                    while (*p == ' ')
+                        p++;
+                    if (adp_sid_from_string(p, &sids[nsids]) == 0)
+                        nsids++;
+                }
+            }
+            memset(&ctx, 0, sizeof(ctx));
+            ctx.dn = dn;
+            ctx.parent_dn = dn[0] ? adp_dn_parent(dn) : NULL;
+            ctx.groups = sids;
+            ctx.ngroups = nsids;
+            ctx.account = acc;
+            ctx.fullname = full;
+            ctx.password = pwd;
+            ctx.resolve_guid = NULL;
+            ctx.notlike = gui_notlike_cb;
+            ctx.user = NULL;
+
+            if (adp_rules_add(&rules, "TEST", 0, ast) != 0) {
+                snprintf(out, sizeof(out), "internal error");
+                adp_node_free(ast);
+            } else {
+                sel = adp_rule_select(rules, &ctx);
+                result = sel ? adp_rule_evaluate(sel, &ctx) : -1;
+                if (result == 1)
+                    snprintf(out, sizeof(out), "TRUE - password is good enough for this condition.");
+                else if (result == 0)
+                    snprintf(out, sizeof(out), "FALSE - not good enough. Failed predicate: %s", ctx.reason);
+                else
+                    snprintf(out, sizeof(out), "NO MATCH - the account part of the condition does not match the sample data.\r\n"
+                                               "(IsLocatedIn/IsLocatedBelow cannot be resolved by the GUI - OU rules evaluate FALSE here.)");
+                adp_rules_free(rules);
+            }
+            {
+                uint16_t *w = NULL;
+                size_t n = 0;
+                if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
+                    SetWindowTextW(Dlg(5, IDC_T_OUT), (const wchar_t *)w);
+                    free(w);
+                }
+            }
+            while (nsids > 0)
+                adp_sid_free(&sids[--nsids]);
+            break;
+        }
+        }
+        break;
+    }
+    return 0;
+}
+
+/* ---------------- main dialog ---------------- */
+
+static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    switch (msg) {
+    case WM_INITDIALOG: {
+        TCITEMW ti;
+        static const wchar_t *names[NTAB] = {
+            L"Rules", L"Policies", L"Patterns", L"KnownGroups", L"Service", L"Test"
+        };
+        int i;
+        RECT r;
+
+        g_main = h;
+        g_tab = GetDlgItem(h, IDC_MAINTAB);
+        for (i = 0; i < NTAB; i++) {
+            memset(&ti, 0, sizeof(ti));
+            ti.mask = TCIF_TEXT;
+            ti.pszText = (LPWSTR)names[i];
+            TabCtrl_InsertItem(g_tab, i, &ti);
+        }
+        g_tabWnd[0] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_RULES), h, rules_proc, 0);
+        g_tabWnd[1] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_POLICIES), h, policies_proc, 0);
+        g_tabWnd[2] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_PATTERNS), h, patterns_proc, 0);
+        g_tabWnd[3] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_KNOWNGROUPS), h, knowngroups_proc, 0);
+        g_tabWnd[4] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_SERVICE), h, service_proc, 0);
+        g_tabWnd[5] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_TEST), h, test_proc, 0);
+
+        GetClientRect(g_tab, &r);
+        TabCtrl_AdjustRect(g_tab, FALSE, &r);
+        MapWindowPoints(g_tab, h, (POINT *)&r, 2);
+        for (i = 0; i < NTAB; i++)
+            SetWindowPos(g_tabWnd[i], HWND_TOP, r.left, r.top,
+                         r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+
+        rules_list_rebuild();
+        policy_combo_rebuild();
+        policies_list_rebuild();
+        patterns_rebuild();
+        kg_list_rebuild();
+        service_fields_load();
+        test_tab_load();
+        switch_tab(0);
+        rules_load_ui(g_selRules);
+        return TRUE;
+    }
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->idFrom == IDC_MAINTAB && nm->code == TCN_SELCHANGE) {
+            rules_save_ui(g_selRules);
+            policies_save_ui(g_selPolicies);
+            switch_tab(TabCtrl_GetCurSel(g_tab));
+        }
+        break;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDC_APPLY:
+            gui_apply();
+            break;
+        case IDC_REFRESH:
+            if (g_dirty &&
+                MessageBoxW(h, L"Discard unsaved changes and reload from the registry?",
+                            L"ADpassGui", MB_YESNO | MB_ICONQUESTION) != IDYES)
+                break;
+            g_dirty = 0;
+            g_selRules = g_selPolicies = g_selGroup = g_selVal = g_selKG = -1;
+            gui_load_all();
+            gui_load_domain_sid();
+            rules_list_rebuild();
+            policy_combo_rebuild();
+            policies_list_rebuild();
+            patterns_rebuild();
+            kg_list_rebuild();
+            service_fields_load();
+            rules_load_ui(g_selRules);
+            Statusf(L"Reloaded from the registry.");
+            break;
+        case IDC_CANCEL:
+            if (g_dirty &&
+                MessageBoxW(h, L"Discard unsaved changes?", L"ADpassGui", MB_YESNO | MB_ICONQUESTION) != IDYES)
+                break;
+            DestroyWindow(h);
+            break;
+        }
+        break;
+    case WM_CLOSE:
+        if (g_dirty &&
+            MessageBoxW(h, L"Discard unsaved changes?", L"ADpassGui", MB_YESNO | MB_ICONQUESTION) != IDYES)
+            break;
+        DestroyWindow(h);
+        break;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        break;
+    }
+    return 0;
+}
+
+/* ---------------- entry point ---------------- */
+
+static void set_dpi_aware(void)
+{
+    HMODULE sh = LoadLibraryW(L"shcore.dll");
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    HRESULT (WINAPI *pSetProcessDpiAwareness)(int) = NULL;
+    BOOL (WINAPI *pSetThreadDpiAwarenessContext)(HANDLE) = NULL;
+
+    if (sh) {
+        pSetProcessDpiAwareness = (HRESULT (WINAPI *)(int))(void *)GetProcAddress(sh, "SetProcessDpiAwareness");
+        if (pSetProcessDpiAwareness)
+            pSetProcessDpiAwareness(2); /* PROCESS_PER_MONITOR_DPI_AWARE */
+    }
+    if (u32) {
+        pSetThreadDpiAwarenessContext = (BOOL (WINAPI *)(HANDLE))(void *)GetProcAddress(u32, "SetThreadDpiAwarenessContext");
+        if (pSetThreadDpiAwarenessContext)
+            pSetThreadDpiAwarenessContext((HANDLE)-4); /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
+    }
+}
+
+int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
+{
+    INITCOMMONCONTROLSEX icc;
+    INT_PTR dlgres;
+    MSG loopmsg;
+
+    (void)hPrev;
+    (void)cmdLine;
+    (void)show;
+
+    set_dpi_aware();
+    icc.dwSize = sizeof(icc);
+    icc.dwICC = ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES | ICC_STANDARD_CLASSES;
+    InitCommonControlsEx(&icc);
+
+    DszInit();
+    gui_load_all();
+    gui_load_domain_sid();
+    adp_set_group_alias_resolver(gui_alias_resolver, NULL);
+
+    g_hInst = hInst;
+    dlgres = (INT_PTR)GuiCreateDialogParam(hInst, MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0);
+    if (!dlgres) {
+        MessageBoxW(NULL, L"Cannot create the main dialog.", L"ADpassGui", MB_ICONERROR);
+        return 1;
+    }
+    ShowWindow((HWND)dlgres, SW_SHOW);
+
+    while (GetMessageW(&loopmsg, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW((HWND)dlgres, &loopmsg)) {
+            TranslateMessage(&loopmsg);
+            DispatchMessageW(&loopmsg);
+        }
+    }
+    return 0;
+}
+

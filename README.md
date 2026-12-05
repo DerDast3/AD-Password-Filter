@@ -50,6 +50,11 @@ LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 - **Unicode regex engine** — built in-house (no external dependency),
   operates on code points, supports `[ÄÖÜ]`, `{m,n}`, alternation, classes,
   case folding.
+- **Registry editor GUI** (`ADpassGui.exe`) — dialog-based, 5 tabs
+  (Rules, Policies, Patterns, KnownGroups, Service), live regex/alias
+  validation in a status line, a Test tab that evaluates a condition
+  against sample data with the service's own rule engine, Apply-only
+  registry writes. Runs elevated (manifest), DPI aware.
 - **Safe by design** — fail-open at every layer, pipe DACL limited to
   SYSTEM/Administrators, zeroed password buffers, event-log diagnostics
   without password content, random in-memory stop token for clean shutdown.
@@ -113,6 +118,7 @@ objectSID/objectGUID, event-log reference and a troubleshooting checklist.
 | `pwdfilter/` | the LSASS DLL `dastsPwdFilter.dll` (exports `InitializeChangeNotify`, `PasswordFilter`) |
 | `pwsvc/` | the service: pipe server, AD queries, rule engine, cache, patterns, events |
 | `test/harness.c` | test tool: selftest, rule parser, DSL evaluation, LSASS mock, pipe client |
+| `gui/` | `ADpassGui.exe`: dialog-based registry editor (5 tabs, live validation, test evaluator) |
 | `INSTALL.md` | build + deployment on Domain Controllers (German) |
 | `DOKU.md` | configuration and rule reference with examples (German) |
 
