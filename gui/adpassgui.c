@@ -20,6 +20,7 @@
 #include "../common/sids.h"
 #include "../common/rex.h"
 #include "../pwsvc/rules.h"
+#include "../common/knowngroups_seed.h"
 
 #ifdef __GNUC__
 #pragma GCC diagnostic ignored "-Wdangling-pointer"
@@ -519,6 +520,40 @@ static void gui_load_domain_sid(void)
             LsaClose(policy);
         }
     }
+}
+
+/* KnownGroups INIT (same semantics as the service startup job):
+   seed the well-known aliases, write-only-if-missing. */
+static int gui_seed_knowngroups(void)
+{
+    HKEY sub = NULL;
+    DWORD disp;
+    size_t i;
+    int seeded = 0;
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, APP_REG_KG, 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &sub, &disp) != ERROR_SUCCESS)
+        return -1;
+    for (i = 0; i < (int)(sizeof(kg_seed_table) / sizeof(kg_seed_table[0])); i++) {
+        wchar_t wname[64], wvalue[128];
+        size_t k, n;
+
+        n = strlen(kg_seed_table[i].name);
+        for (k = 0; k < n && k < 63; k++)
+            wname[k] = (wchar_t)(unsigned char)kg_seed_table[i].name[k];
+        wname[k] = 0;
+        n = strlen(kg_seed_table[i].value);
+        for (k = 0; k < n && k < 127; k++)
+            wvalue[k] = (wchar_t)(unsigned char)kg_seed_table[i].value[k];
+        wvalue[k] = 0;
+
+        if (RegQueryValueExW(sub, wname, NULL, NULL, NULL, NULL) == ERROR_FILE_NOT_FOUND) {
+            if (RegSetValueExW(sub, wname, 0, REG_SZ, (const BYTE *)wvalue, (DWORD)((n + 1) * sizeof(wchar_t))) == ERROR_SUCCESS)
+                seeded++;
+        }
+    }
+    RegCloseKey(sub);
+    return seeded;
 }
 
 /* ---------------- apply (validation + write) ---------------- */
@@ -1833,7 +1868,12 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
     InitCommonControlsEx(&icc);
 
     DszInit();
-    gui_load_all();
+    {
+        int seeded = gui_seed_knowngroups();
+        gui_load_all();
+        if (seeded > 0)
+            Statusf(L"KnownGroups initialized: %d well-known alias(es) seeded.", seeded);
+    }
     gui_load_domain_sid();
     adp_set_group_alias_resolver(gui_alias_resolver, NULL);
 

@@ -30,29 +30,7 @@ static adp_sid g_domain_sid;
 static int g_domain_ok = 0;
 static DWORD g_stamp = 0;
 
-typedef struct {
-    const char *name;
-    const char *value;
-} kg_seed;
-
-static const kg_seed kg_builtin[] = {
-    { "Domain Admins", "512" },
-    { "Domain Users", "513" },
-    { "Domain Guests", "514" },
-    { "Domain Computers", "515" },
-    { "Domain Controllers", "516" },
-    { "Schema Admins", "518" },
-    { "Enterprise Admins", "519" },
-    { "Group Policy Creator Owners", "520" },
-    { "Read-Only Domain Controllers", "521" },
-    { "Administrators", "S-1-5-32-544" },
-    { "Users", "S-1-5-32-545" },
-    { "Guests", "S-1-5-32-546" },
-    { "Account Operators", "S-1-5-32-548" },
-    { "Server Operators", "S-1-5-32-549" },
-    { "Print Operators", "S-1-5-32-550" },
-    { "Backup Operators", "S-1-5-32-551" },
-};
+#include "../common/knowngroups_seed.h"
 
 static void wide_to_utf8kg(const wchar_t *w, char *out, size_t cap)
 {
@@ -76,17 +54,17 @@ static void kg_seed_registry(void)
         return;
     if (RegCreateKeyExW(root, L"KnownGroups", 0, NULL,
                         REG_OPTION_NON_VOLATILE, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &sub, &disp) == ERROR_SUCCESS) {
-        for (i = 0; i < sizeof(kg_builtin) / sizeof(kg_builtin[0]); i++) {
+        for (i = 0; i < (int)(sizeof(kg_seed_table) / sizeof(kg_seed_table[0])); i++) {
             wchar_t wname[64], wvalue[128];
             size_t k, n;
 
-            n = strlen(kg_builtin[i].name);
+            n = strlen(kg_seed_table[i].name);
             for (k = 0; k < n && k < 63; k++)
-                wname[k] = (wchar_t)(unsigned char)kg_builtin[i].name[k];
+                wname[k] = (wchar_t)(unsigned char)kg_seed_table[i].name[k];
             wname[k] = 0;
-            n = strlen(kg_builtin[i].value);
+            n = strlen(kg_seed_table[i].value);
             for (k = 0; k < n && k < 127; k++)
-                wvalue[k] = (wchar_t)(unsigned char)kg_builtin[i].value[k];
+                wvalue[k] = (wchar_t)(unsigned char)kg_seed_table[i].value[k];
             wvalue[k] = 0;
 
             if (RegQueryValueExW(sub, wname, NULL, NULL, NULL, NULL) == ERROR_FILE_NOT_FOUND)
