@@ -284,6 +284,50 @@ reach the regex as `\d`. Recommendation: just write `\d`.
 | `NotLike("<group>")` | pattern group | password | none of the group's patterns occurs |
 | `NameNotIn("account")` / `NameNotIn("fullname")` | subject | password | password does not contain the account/display name (names < 3 characters are ignored) |
 
+### 4.4 NameNotIn in detail
+
+`"account"` and `"fullname"` are **fixed keywords** (subject selectors), not
+placeholders. They choose *which* name of the account currently being
+checked is tested against the password. Both names arrive with the password
+in the LSASS callback and travel with it to the service:
+
+| Keyword | Value used | Example |
+|---|---|---|
+| `"account"` | the **sAMAccountName** (`AccountName` from the LSASS callback) | `jdoe` |
+| `"fullname"` | the **display name** (`FullName` from the LSASS callback) | `John Doe` |
+
+Evaluation of `NameNotIn(<subject>)`:
+
+1. if the subject is `"fullname"` (case-insensitive) → use the display
+   name, otherwise → the account name
+2. if that name is **shorter than 3 characters** → the check is skipped,
+   predicate = TRUE (short names like `li` or `bo` would occur in almost
+   any password)
+3. if the password contains the name as a **case-insensitive substring** →
+   predicate = FALSE → reject; the event names `NameNotIn(account)` resp.
+   `NameNotIn(fullname)`
+
+Examples (account `jdoe`, display name `John Doe`):
+
+| Password | `NameNotIn("account")` | `NameNotIn("fullname")` |
+|---|---|---|
+| `Blue!Tiger42` | TRUE ✓ | TRUE ✓ |
+| `JdoeSommer1!` | **FALSE** (contains `jdoe`) | TRUE (does not contain `john doe`) |
+| `JohnDoe2024!` | TRUE (no `jdoe` inside!) | **FALSE** (contains `john doe`) |
+| `John Doe2024!` | TRUE | **FALSE** (with the space) |
+
+Three subtleties worth knowing:
+
+1. **Case does not matter**: `JDOE`, `Jdoe`, `jDoE` are all caught.
+2. **`fullname` and spaces**: `JohnDoe` (without the space) is **not**
+   caught by `NameNotIn("fullname")`, because the name is searched
+   literally with the space. Admins therefore typically combine both:
+   `NameNotIn("account") AND NameNotIn("fullname")` — exactly what the
+   policy macros `ForbidAccountName` + `ForbidFullName` produce.
+3. **Wrong argument falls back to `account`**: a typo like
+   `NameNotIn("accont")` silently checks the account name (because it is
+   ≠ "fullname"). No error is logged — check the spelling if in doubt.
+
 Rules **without** a `Condition` value are catch-alls (match every account) —
 useful as an explicit default rule with its own weight.
 
