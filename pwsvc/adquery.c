@@ -1,0 +1,200 @@
+#include <winsock2.h>
+#include <windows.h>
+#include <ntsecapi.h>
+#define LDAP_UNICODE 0
+#include <winldap.h>
+#include <winber.h>
+#include <sddl.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../common/sids.h"
+#include "adquery.h"
+
+static void adq_ldap_cleanup(LDAP *ld, LDAPMessage *msg)
+{
+    if (msg)
+        ldap_msgfree(msg);
+    if (ld) {
+        ldap_unbind_s(ld);
+    }
+}
+
+int adq_lookup_account(const wchar_t *account, adp_sid **out_sid)
+{
+    LSA_OBJECT_ATTRIBUTES oa;
+    LSA_HANDLE policy = NULL;
+    UNICODE_STRING name;
+    PLSA_REFERENCED_DOMAIN_LIST domains = NULL;
+    PLSA_TRANSLATED_SID2 translated = NULL;
+    NTSTATUS status;
+    adp_sid *sid = NULL;
+    int rc = -1;
+
+    if (!account || !out_sid)
+        return -1;
+    *out_sid = NULL;
+
+    memset(&oa, 0, sizeof(oa));
+    status = LsaOpenPolicy(NULL, &oa, POLICY_LOOKUP_NAMES, &policy);
+    if (status != 0)
+        return -1;
+
+    name.Buffer = (PWSTR)account;
+    name.Length = (USHORT)(wcslen(account) * sizeof(wchar_t));
+    name.MaximumLength = name.Length + sizeof(wchar_t);
+
+    status = LsaLookupNames2(policy, 0, 1, &name, &domains, &translated);
+    if (status == 0 && translated && translated[0].Use != SidTypeUnknown && translated[0].Sid) {
+        DWORD len = GetSidLengthRequired((UCHAR)(*GetSidSubAuthorityCount(translated[0].Sid)));
+        sid = (adp_sid *)malloc(sizeof(adp_sid));
+        if (sid) {
+            sid->bytes = (uint8_t *)malloc(len);
+            if (sid->bytes) {
+                memcpy(sid->bytes, translated[0].Sid, len);
+                sid->len = len;
+                *out_sid = sid;
+                rc = 0;
+            } else {
+                free(sid);
+            }
+        }
+    }
+    if (translated)
+        LsaFreeMemory(translated);
+    if (domains)
+        LsaFreeMemory(domains);
+    LsaClose(policy);
+    return rc;
+}
+
+static LDAP *adq_ldap_connect(void)
+{
+    LDAP *ld;
+    int v = 5;
+
+    ld = ldap_init((PCHAR)"localhost", LDAP_PORT);
+    if (!ld)
+        return NULL;
+    ldap_set_option(ld, LDAP_OPT_TIMELIMIT, &v);
+    if (ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
+        ldap_unbind_s(ld);
+        return NULL;
+    }
+    return ld;
+}
+
+int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, int *out_ngroups)
+{
+    LDAP *ld;
+    LDAPMessage *msg = NULL, *entry;
+    char sidstr[128], base[160];
+    PCHAR attrs[3];
+    LPSTR sidstr_out = NULL;
+    PCHAR *dnvals;
+    struct berval **gvals;
+    adp_sid *groups = NULL;
+    int ngroups = 0;
+    int rc = -1;
+
+    if (!sid || !out_dn || !out_groups || !out_ngroups)
+        return -1;
+    *out_dn = NULL;
+    *out_groups = NULL;
+    *out_ngroups = 0;
+
+    if (!ConvertSidToStringSidA((PSID)sid->bytes, &sidstr_out))
+        return -1;
+    snprintf(sidstr, sizeof(sidstr), "%s", sidstr_out);
+    LocalFree(sidstr_out);
+    snprintf(base, sizeof(base), "<SID=%s>", sidstr);
+
+    ld = adq_ldap_connect();
+    if (!ld)
+        return -1;
+
+    attrs[0] = (PCHAR)"distinguishedName";
+    attrs[1] = (PCHAR)"tokenGroups";
+    attrs[2] = NULL;
+
+    if (ldap_search_s(ld, base, LDAP_SCOPE_BASE, (PCHAR)"(objectClass=*)", attrs, 0, &msg) != LDAP_SUCCESS)
+        goto out;
+    entry = ldap_first_entry(ld, msg);
+    if (!entry)
+        goto out;
+
+    dnvals = ldap_get_values(ld, entry, (PCHAR)"distinguishedName");
+    if (dnvals && ldap_count_values(dnvals) > 0) {
+        *out_dn = strdup(dnvals[0]);
+    }
+    if (dnvals)
+        ldap_value_free(dnvals);
+
+    gvals = ldap_get_values_len(ld, entry, (PCHAR)"tokenGroups");
+    if (gvals) {
+        int n = ldap_count_values_len(gvals), i, m = 0;
+        if (n > 0) {
+            groups = (adp_sid *)calloc((size_t)n, sizeof(adp_sid));
+            if (groups) {
+                for (i = 0; i < n; i++) {
+                    if (adp_sid_from_binary((const uint8_t *)gvals[i]->bv_val, (uint32_t)gvals[i]->bv_len, &groups[m]) == 0)
+                        m++;
+                }
+                ngroups = m;
+                *out_groups = groups;
+                *out_ngroups = ngroups;
+            }
+        }
+        ldap_value_free_len(gvals);
+    }
+    rc = (*out_dn && *out_groups) ? 0 : -1;
+
+out:
+    adq_ldap_cleanup(ld, msg);
+    if (rc != 0) {
+        free(*out_dn);
+        *out_dn = NULL;
+        adp_sid_array_free(*out_groups, *out_ngroups);
+        *out_groups = NULL;
+        *out_ngroups = 0;
+    }
+    return rc;
+}
+
+int adq_dn_from_guid(const char *guid_utf8, char **out_dn)
+{
+    LDAP *ld;
+    LDAPMessage *msg = NULL, *entry;
+    char base[128];
+    PCHAR attrs[2];
+    PCHAR *dnvals;
+    int rc = -1;
+
+    if (!guid_utf8 || !out_dn)
+        return -1;
+    *out_dn = NULL;
+    snprintf(base, sizeof(base), "<GUID=%s>", guid_utf8);
+
+    ld = adq_ldap_connect();
+    if (!ld)
+        return -1;
+
+    attrs[0] = (PCHAR)"distinguishedName";
+    attrs[1] = NULL;
+    if (ldap_search_s(ld, base, LDAP_SCOPE_BASE, (PCHAR)"(objectClass=*)", attrs, 0, &msg) == LDAP_SUCCESS) {
+        entry = ldap_first_entry(ld, msg);
+        if (entry) {
+            dnvals = ldap_get_values(ld, entry, (PCHAR)"distinguishedName");
+            if (dnvals && ldap_count_values(dnvals) > 0) {
+                *out_dn = strdup(dnvals[0]);
+                rc = 0;
+            }
+            if (dnvals)
+                ldap_value_free(dnvals);
+        }
+    }
+    adq_ldap_cleanup(ld, msg);
+    return rc;
+}

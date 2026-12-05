@@ -1,0 +1,55 @@
+MessageIdTypedef=WORD
+
+SeverityNames=(Success=0x0:STATUS_SEVERITY_SUCCESS
+Informational=0x1:STATUS_SEVERITY_INFORMATIONAL
+Warning=0x2:STATUS_SEVERITY_WARNING
+Error=0x3:STATUS_SEVERITY_ERROR
+)
+
+MessageId=0x0101 Severity=Informational
+SymbolicName=ADP_MSG_STARTED
+Language=English
+madeByDast ADpassSvc started.
+.
+
+MessageId=0x0102 Severity=Informational
+SymbolicName=ADP_MSG_STOPPED
+Language=English
+madeByDast ADpassSvc stopped.
+.
+
+MessageId=0x0103 Severity=Warning
+SymbolicName=ADP_MSG_REJECT
+Language=English
+Password for account %1 rejected by rule %2: %3
+.
+
+MessageId=0x0104 Severity=Warning
+SymbolicName=ADP_MSG_RULE_SKIP
+Language=English
+Rule %1 skipped: %2
+.
+
+MessageId=0x0105 Severity=Warning
+SymbolicName=ADP_MSG_WEIGHT_TIE
+Language=English
+%1. Assign unique weights to rules.
+.
+
+MessageId=0x0106 Severity=Error
+SymbolicName=ADP_MSG_INTERNAL
+Language=English
+ADpassSvc internal error: %1
+.
+
+MessageId=0x0107 Severity=Warning
+SymbolicName=ADP_MSG_PATTERNS
+Language=English
+Pattern error: %1
+.
+
+MessageId=0x0108 Severity=Warning
+SymbolicName=ADP_MSG_CACHE
+Language=English
+Cache warning: %1
+.

@@ -1,0 +1,4 @@
+LIBRARY pwdfilter
+EXPORTS
+    InitializeChangeNotify
+    PasswordFilter

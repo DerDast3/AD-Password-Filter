@@ -1,0 +1,13 @@
+build/
+github.txt
+*.obj
+*.res
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.iobj
+*.ipdb
+pwsvc/messages.h
+harness_host
+resume
