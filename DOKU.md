@@ -328,6 +328,74 @@ Three subtleties worth knowing:
    `NameNotIn("accont")` silently checks the account name (because it is
    ≠ "fullname"). No error is logged — check the spelling if in doubt.
 
+### 4.5 Well-known group aliases (IsMemberOf)
+
+`IsMemberOf` accepts **three** argument forms:
+
+1. a full SID string (as before) — `IsMemberOf("S-1-5-21-…-512")`
+2. a **well-known group alias** — `IsMemberOf("Domain Admins")`
+3. anything else → parse error: the rule is skipped and a warning event is
+   written (typos stay visible)
+
+Aliases are managed in the registry:
+
+```
+HKLM\SOFTWARE\madeByDast\ADpassSvc\KnownGroups
+    "<nice name>" = REG_SZ "<RID or full SID>"
+```
+
+The service **seeds** the list at every startup (existing values are never
+overwritten — admin changes survive):
+
+| Nice name | Value |
+|---|---|
+| Domain Admins | `512` |
+| Domain Users | `513` |
+| Domain Guests | `514` |
+| Domain Computers | `515` |
+| Domain Controllers | `516` |
+| Schema Admins | `518` |
+| Enterprise Admins | `519` |
+| Group Policy Creator Owners | `520` |
+| Read-Only Domain Controllers | `521` |
+| Administrators | `S-1-5-32-544` |
+| Users | `S-1-5-32-545` |
+| Guests | `S-1-5-32-546` |
+| Account Operators | `S-1-5-32-548` |
+| Server Operators | `S-1-5-32-549` |
+| Print Operators | `S-1-5-32-550` |
+| Backup Operators | `S-1-5-32-551` |
+
+Resolution rules:
+
+- value is **digits only** → it is a RID: the service composes
+  `S-1-5-21-<domain>-<RID>`. The domain SID prefix is determined **once at
+  service startup** (`LsaQueryInformationPolicy`, cached in RAM) and written
+  to `Cache\DomainSid` for reference — no extra AD query per check.
+- value is an **`S-1-…` SID** → used directly. This supports groups from
+  trusted domains or other trees: enter their full SID under any nice name.
+- the list is re-read **live**: registry changes take effect without a
+  service restart (the rules are re-parsed; an info event names the new
+  entry count).
+- BUILTIN groups (S-1-5-32-…) are fixed on every system — they are seeded
+  as full SIDs and need no domain prefix.
+- Aliases are resolved once when the rule is loaded (binary SID stored with
+  the rule) — no per-check cost. Renaming the group in AD does not matter;
+  matching stays SID-based.
+
+Example (no full SIDs needed in rules anymore):
+
+```reg
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules]
+"Condition"="IsMemberOf("Domain Admins") OR IsMemberOf("Enterprise Admins")"
+"Weight"=dword:00000032
+"Policy"="admin"
+```
+
+Test:
+
+    harness eval "IsMemberOf("Domain Admins")" --groups S-1-5-21-100-200-300-512 --domain S-1-5-21-100-200-300 --pwd x
+
 Rules **without** a `Condition` value are catch-alls (match every account) —
 useful as an explicit default rule with its own weight.
 

@@ -34,6 +34,10 @@ LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 - **Weighted rules** — full 32-bit weights; the highest-weight
   account-matching rule decides. Sub-OUs and privileged groups override their
   parents by weight, not by file order.
+- **Well-known group aliases** — `IsMemberOf("Domain Admins")` works without
+  copying domain-specific SIDs: the service seeds a `KnownGroups` lookup list
+  (alias → RID or full SID, trusts supported), resolves the domain SID once
+  at startup and re-reads the list live.
 - **Policy macros** — common requirements (`MinLength`, `RequireUpper`, …)
   compile into the condition at load time.
 - **Banned-pattern groups** (`NotLike`) — case-insensitive regexes

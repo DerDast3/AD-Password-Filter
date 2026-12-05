@@ -26,6 +26,36 @@ static void check(int ok, const char *what)
     }
 }
 
+static int test_alias_resolver(void *user, const char *alias, adp_sid *out)
+{
+    static const struct { const char *name; const char *val; } map[] = {
+        { "Domain Admins", "512" },
+        { "Domain Users", "513" },
+        { "Administrators", "S-1-5-32-544" },
+        { NULL, NULL }
+    };
+    const char *domain = user ? (const char *)user : "S-1-5-21-100-200-300";
+    int i;
+
+    for (i = 0; map[i].name; i++) {
+        if (adp_ci_eq(map[i].name, alias)) {
+            if (map[i].val[0] == 'S')
+                return adp_sid_from_string(map[i].val, out);
+            {
+                adp_sid dom;
+                uint32_t rid = 0;
+                const char *p;
+                if (adp_sid_from_string(domain, &dom) != 0)
+                    return -1;
+                for (p = map[i].val; *p; p++)
+                    rid = rid * 10 + (uint32_t)(*p - '0');
+                return adp_sid_from_domain_rid(&dom, rid, out);
+            }
+        }
+    }
+    return -1;
+}
+
 static void test_rex(void)
 {
     char err[128];
@@ -184,6 +214,10 @@ static void test_dsl(void)
     };
     const char *adm = "S-1-5-21-100-200-300-512";
 
+    adp_set_group_alias_resolver(test_alias_resolver, (void *)"S-1-5-21-100-200-300");
+    test_eval("IsMemberOf(\"Domain Admins\")", "CN=x,DC=c", "x", adm, "x", NULL, NULL, 1);
+    test_eval("IsMemberOf(\"Domain Admins\")", "CN=x,DC=c", "x", "S-1-5-21-100-200-300-513", "x", NULL, NULL, 0);
+    test_eval("IsMemberOf(\"Administrators\")", "CN=x,DC=c", "x", "S-1-5-32-544", "x", NULL, NULL, 1);
     test_eval("IsMemberOf(\"S-1-5-21-100-200-300-512\")", "CN=x,DC=c", "x", adm, "x", NULL, NULL, 1);
     test_eval("IsMemberOf(\"S-1-5-21-100-200-300-513\")", "CN=x,DC=c", "x", adm, "x", NULL, NULL, 0);
     test_eval("NOT IsMemberOf(\"S-1-5-21-100-200-300-512\")", "CN=x,DC=c", "x", adm, "x", NULL, NULL, 0);
@@ -218,6 +252,7 @@ static void test_dsl(void)
         check(adp_parse_condition("IsMemberOf(", err, sizeof(err)) == NULL, "unclosed func rejected");
         check(adp_parse_condition("Foo()", err, sizeof(err)) == NULL, "unknown func rejected");
         check(adp_parse_condition("IsMemberOf(\"nonsense\")", err, sizeof(err)) == NULL, "bad sid rejected");
+        check(adp_parse_condition("IsMemberOf(\"Domain Admin\")", err, sizeof(err)) == NULL, "unknown alias rejected");
         check(adp_parse_condition("IsMemberOf(\"S-1-5-32-544\") AND", err, sizeof(err)) == NULL, "dangling AND rejected");
         check(adp_parse_condition("PwdMatch(\"[\")", err, sizeof(err)) == NULL, "bad regex rejected");
         check(adp_parse_condition("IsMemberOf(\"S-1-5-32-544\") Extra", err, sizeof(err)) == NULL, "trailing junk rejected");
@@ -553,7 +588,7 @@ static int real_main(int argc, char **argv)
                "  harness regex <pattern> <string> [nocase]\n"
                "  harness rule <condition>\n"
                "  harness eval <condition> [--dn D] [--groups S1,S2] [--pwd P] [--account A]\n"
-               "                   [--fullname F] [--guidmap G=D;...] [--patterns G:P=V;...]\n"
+               "                   [--fullname F] [--guidmap G=D;...] [--patterns G:P=V;...] [--domain <SID>]\n"
 #ifdef _WIN32
                "  harness validate <account> <fullname> <password> [set|change]\n"
                "  harness dll <account> <fullname> <password> [set|change] [--dll <path>]\n"
@@ -602,6 +637,7 @@ static int real_main(int argc, char **argv)
         adp_sid sids[16];
         int nsids = 0, i;
         const char *dn = NULL, *pwd = NULL, *groups = NULL, *account = NULL, *fullname = NULL;
+        const char *domain_sid = "S-1-5-21-100-200-300";
         static struct { const char *g; const char *d; } guidmap[32];
         static struct { const char *grp, *pat, *val; } pats[32];
         int nguid = 0, npat = 0;
@@ -630,7 +666,9 @@ static int real_main(int argc, char **argv)
                     }
                 }
                 guidmap[nguid].g = NULL;
-            } else if (strcmp(argv[i], "--patterns") == 0) {
+            } else if (strcmp(argv[i], "--domain") == 0)
+                domain_sid = argv[i + 1];
+            else if (strcmp(argv[i], "--patterns") == 0) {
                 char *s = strdup(argv[i + 1]), *p, *next;
                 for (p = s; p && npat < 31; p = next) {
                     char *eq, *col;
@@ -651,6 +689,7 @@ static int real_main(int argc, char **argv)
                 pats[npat].grp = NULL;
             }
         }
+        adp_set_group_alias_resolver(test_alias_resolver, (void *)domain_sid);
         ast = adp_parse_condition(argv[2], err, sizeof(err));
         if (!ast) {
             printf("ERROR: %s\n", err);

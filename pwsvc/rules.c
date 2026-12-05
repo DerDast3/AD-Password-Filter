@@ -197,6 +197,15 @@ static int func_arg_kind(int func)
     }
 }
 
+static int (*g_group_alias_resolver)(void *user, const char *alias, adp_sid *out) = NULL;
+static void *g_group_alias_user = NULL;
+
+void adp_set_group_alias_resolver(int (*fn)(void *user, const char *alias, adp_sid *out), void *user)
+{
+    g_group_alias_resolver = fn;
+    g_group_alias_user = user;
+}
+
 static adp_node *p_expr(P *p);
 
 static adp_node *p_primary(P *p)
@@ -268,10 +277,17 @@ static adp_node *p_primary(P *p)
     switch (n->func) {
     case ADP_F_ISMEMBEROF:
         if (adp_sid_from_string(n->str, &n->sid) != 0) {
-            snprintf(p->err, sizeof(p->err), "invalid SID '%s' at position %d", n->str, p->tok.pos);
-            p->failed = 1;
-            adp_node_free(n);
-            return NULL;
+            int resolved = 0;
+            memset(&n->sid, 0, sizeof(adp_sid));
+            if (g_group_alias_resolver &&
+                g_group_alias_resolver(g_group_alias_user, n->str, &n->sid) == 0)
+                resolved = 1;
+            if (!resolved) {
+                snprintf(p->err, sizeof(p->err), "invalid SID or unknown group alias '%.60s' at position %d", n->str, p->tok.pos);
+                p->failed = 1;
+                adp_node_free(n);
+                return NULL;
+            }
         }
         break;
     case ADP_F_PWDMATCH:

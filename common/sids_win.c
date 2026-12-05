@@ -40,6 +40,30 @@ int adp_sid_from_binary(const uint8_t *p, uint32_t len, adp_sid *out)
     return 0;
 }
 
+int adp_sid_from_domain_rid(const adp_sid *domain, uint32_t rid, adp_sid *out)
+{
+    unsigned int subs;
+
+    if (!domain || !domain->bytes || !out)
+        return -1;
+    if (domain->len < 8 || (domain->len - 8) % 4 != 0)
+        return -1;
+    subs = (domain->len - 8) / 4;
+    if (subs >= 15)
+        return -1;
+    out->len = domain->len + 4;
+    out->bytes = (uint8_t *)malloc(out->len);
+    if (!out->bytes)
+        return -1;
+    memcpy(out->bytes, domain->bytes, domain->len);
+    out->bytes[1] = (uint8_t)(subs + 1);
+    out->bytes[out->len - 4] = (uint8_t)(rid & 0xFF);
+    out->bytes[out->len - 3] = (uint8_t)((rid >> 8) & 0xFF);
+    out->bytes[out->len - 2] = (uint8_t)((rid >> 16) & 0xFF);
+    out->bytes[out->len - 1] = (uint8_t)((rid >> 24) & 0xFF);
+    return 0;
+}
+
 void adp_sid_free(adp_sid *s)
 {
     if (s) {

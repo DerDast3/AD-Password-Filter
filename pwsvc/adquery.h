@@ -6,6 +6,7 @@
 #include "../common/sids.h"
 
 int adq_lookup_account(const wchar_t *account, adp_sid **out_sid);
+int adq_domain_sid(adp_sid *out);
 int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, int *out_ngroups);
 int adq_dn_from_guid(const char *guid_utf8, char **out_dn);
 

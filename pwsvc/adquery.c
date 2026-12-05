@@ -86,6 +86,39 @@ static LDAP *adq_ldap_connect(void)
     return ld;
 }
 
+int adq_domain_sid(adp_sid *out)
+{
+    LSA_OBJECT_ATTRIBUTES oa;
+    LSA_HANDLE policy = NULL;
+    PPOLICY_ACCOUNT_DOMAIN_INFO info = NULL;
+    NTSTATUS status;
+    DWORD len;
+    int rc = -1;
+
+    if (!out)
+        return -1;
+    out->bytes = NULL;
+    out->len = 0;
+    memset(&oa, 0, sizeof(oa));
+    status = LsaOpenPolicy(NULL, &oa, POLICY_VIEW_LOCAL_INFORMATION, &policy);
+    if (status != 0)
+        return -1;
+    status = LsaQueryInformationPolicy(policy, PolicyAccountDomainInformation, (PVOID *)&info);
+    if (status == 0 && info && info->DomainSid) {
+        len = GetSidLengthRequired((UCHAR)(*GetSidSubAuthorityCount(info->DomainSid)));
+        out->bytes = (uint8_t *)malloc(len);
+        if (out->bytes) {
+            memcpy(out->bytes, info->DomainSid, len);
+            out->len = len;
+            rc = 0;
+        }
+    }
+    if (info)
+        LsaFreeMemory(info);
+    LsaClose(policy);
+    return rc;
+}
+
 int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, int *out_ngroups)
 {
     LDAP *ld;

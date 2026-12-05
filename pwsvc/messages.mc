@@ -53,3 +53,9 @@ SymbolicName=ADP_MSG_CACHE
 Language=English
 Cache warning: %1
 .
+
+MessageId=0x0109 Severity=Informational
+SymbolicName=ADP_MSG_KNOWNGROUPS
+Language=English
+Known group aliases reloaded: %1
+.

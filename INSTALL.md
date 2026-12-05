@@ -81,7 +81,11 @@ HKLM\SOFTWARE\madeByDast\ADpassSvc
   Policies\<name>\  MinLength, RequireUpper, RequireLower, RequireDigit,
                     RequireSpecial, ForbidAccountName, ForbidFullName
                     (compiled into the condition as AND terms at load time)
-  Cache\            GUID->DN cache (maintained by the service itself)
+  Cache\            GUID->DN cache + DomainSid (maintained by the service)
+  KnownGroups\      alias -> RID or full SID, seeded at startup with the
+                    well-known groups ("Domain Admins"=512, "Administrators"
+                    ="S-1-5-32-544", ...); live re-read, admin-extendable,
+                    used by IsMemberOf("nice name")
 ```
 
 Banned password patterns (for `NotLike`), case-insensitive:

@@ -16,6 +16,7 @@
 #include "../common/sids.h"
 #include "adquery.h"
 #include "cache.h"
+#include "knowngroups.h"
 #include "patterns.h"
 #include "rules.h"
 #include "events.h"
@@ -38,6 +39,8 @@ static char g_stop_token[ADPASS_STOP_TOKEN_CHARS + 1];
 static adp_rule *g_rules = NULL;
 static adp_pattern_set *g_patterns = NULL;
 static DWORD g_patterns_stamp = 0;
+static CRITICAL_SECTION g_rules_lock;
+static int g_rules_lock_init = 0;
 static uint32_t g_max_clients = 32;
 static uint32_t g_connect_timeout_ms = ADPASS_CONNECT_TIMEOUT_MS;
 static uint32_t g_io_timeout_ms = ADPASS_IO_TIMEOUT_MS;
@@ -271,6 +274,10 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
     ctx.resolve_guid = cb_resolve_guid;
     ctx.notlike = cb_notlike;
 
+    EnterCriticalSection(&g_rules_lock);
+    if (kg_maybe_reload())
+        load_rules();
+
     rule = adp_rule_select(g_rules, &ctx);
     if (rule && adp_rule_evaluate(rule, &ctx) == 0) {
         wchar_t wreason[ADP_MAX_REASON];
@@ -288,6 +295,7 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
         wreason[i] = 0;
         adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_WEIGHT_TIE, wreason, NULL, NULL);
     }
+    LeaveCriticalSection(&g_rules_lock);
     goto cleanup;
 
 accept:
@@ -589,6 +597,12 @@ static void generate_stop_token(void)
     SecureZeroMemory(raw, sizeof(raw));
 }
 
+static int kg_resolve_alias_wrapper(void *user, const char *alias, adp_sid *out)
+{
+    (void)user;
+    return kg_resolve_alias(alias, out);
+}
+
 static int service_init(void)
 {
     adp_events_init();
@@ -598,8 +612,12 @@ static int service_init(void)
     g_cache_refresh_sec = read_config_dw(L"CacheRefreshSec", 900, 30, 86400);
 
     adp_cache_init(g_cache_refresh_sec);
+    kg_init();
     g_patterns_stamp = adp_patterns_stamp();
     g_patterns = adp_patterns_load();
+    InitializeCriticalSection(&g_rules_lock);
+    g_rules_lock_init = 1;
+    adp_set_group_alias_resolver(kg_resolve_alias_wrapper, NULL);
     load_rules();
     generate_stop_token();
 
@@ -613,10 +631,17 @@ static int service_init(void)
 
 static void service_shutdown(void)
 {
+    if (g_rules_lock_init)
+        EnterCriticalSection(&g_rules_lock);
     adp_rules_free(g_rules);
     g_rules = NULL;
     adp_patterns_free(g_patterns);
     g_patterns = NULL;
+    if (g_rules_lock_init) {
+        LeaveCriticalSection(&g_rules_lock);
+        DeleteCriticalSection(&g_rules_lock);
+        g_rules_lock_init = 0;
+    }
     adp_cache_shutdown();
     if (g_stop_event)
         CloseHandle(g_stop_event);
