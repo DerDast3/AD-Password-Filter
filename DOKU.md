@@ -19,11 +19,13 @@ LSASS-Mock-Test) steht in **[INSTALL.md](INSTALL.md)**.
 4. [DSL-Referenz (Condition)](#4-dsl-referenz-condition)
 5. [Regex-Referenz](#5-regex-referenz)
 6. [Szenarien S1–S14](#6-szenarien)
-7. [Anhang A: objectSID / objectGUID ermitteln](#anhang-a-objectsid--objectguid-ermitteln)
-8. [Anhang B: harness-Cheatsheet](#anhang-b-harness-cheatsheet)
-9. [Anhang C: Event-Log-Referenz](#anhang-c-event-log-referenz)
-10. [Anhang D: Troubleshooting](#anhang-d-troubleshooting)
-11. [Anhang E: Sicherheitsmodell und Grenzen](#anhang-e-sicherheitsmodell-und-grenzen)
+7. [Sicherheit der Pipe-Verbindung](#7-sicherheit-der-pipe-verbindung)
+8. [Anhang A: objectSID / objectGUID ermitteln](#anhang-a-objectsid--objectguid-ermitteln)
+9. [Anhang B: harness-Cheatsheet](#anhang-b-harness-cheatsheet)
+10. [Anhang C: Event-Log-Referenz](#anhang-c-event-log-referenz)
+11. [Anhang D: Troubleshooting](#anhang-d-troubleshooting)
+12. [Anhang E: Sicherheitsmodell und Grenzen](#anhang-e-sicherheitsmodell-und-grenzen)
+13. [Anhang F: Verschlüsselung — betrachtet und verworfen](#anhang-f-verschlüsselung--betrachtet-und-verworfen)
 
 ---
 
@@ -787,6 +789,78 @@ Walkthrough `MusterGmbH1!` (11 Zeichen, User unter Corp):
 
 ---
 
+## 7. Sicherheit der Pipe-Verbindung
+
+Der LSASS-Filter sendet Passwörter als Klartext über eine lokale Named Pipe an
+den Dienst. Das ist bewusst so gebaut — dieses Kapitel erklärt, warum das
+sicher ist, welche Grenzen es hat und welche Härtungen implementiert sind.
+
+### 7.1 Wie eine lokale Named Pipe funktioniert
+
+- `\\.\pipe\madeByDast\ADpassSvc` ist ein **Kernel-Objekt** im Objekt-
+  namensraum (`\Device\NamedPipe\…`), kein Netzwerk-Endpunkt.
+- `WriteFile` kopiert vom User-Buffer in **Kernel-Puffer** des Pipe-Objekts,
+  `ReadFile` von dort in den Empfänger-Buffer. Kein TCP-Loopback, kein
+  Socket, nichts, was ein Paket-Sniffer oder Netzwerk-Monitoring sieht.
+- **Zugriffskontrolle beim Handle-Open**: Jeder `CreateFile` auf die Pipe
+  durchläuft eine DACL-Prüfung. Unsere DACL:
+  `D:(A;;FA;;;SY)(A;;FA;;;BA)` — nur `SYSTEM` und `Administratoren` haben
+  Vollzugriff, alle anderen erhalten implizit `ACCESS_DENIED`. Die DLL
+  fail-opened dann (Standard-AD gilt).
+- **Remote-Zugriff ist möglich, aber derselbe Riegel**: Named Pipes sind über
+  SMB erreichbar (`\\dc\pipe\madeByDast\ADpassSvc`). Beim Remote-Connect
+  wird das Remote-Token gegen dieselbe DACL geprüft — Nicht-Administratoren
+  werden auch dort abgewiesen.
+- **Instanz-Semantik**: Pro Passwort-Prüfung wird eine frische Pipe-Instanz
+  geöffnet, genau eine Nachricht gesendet, das Verdict gelesen, die
+  Verbindung geschlossen. Es liegen keine Daten „auf der Leitung“ außer
+  während der Millisekunden des Aufrufs; alle Buffer werden nach Nutzung
+  genullt.
+
+### 7.2 Threat-Modell
+
+| Angreifer | Kann … | Ergebnis | Bewertung |
+|---|---|---|---|
+| Lokaler Nicht-Admin-Prozess | `CreateFile` auf die Pipe | `ACCESS_DENIED` → DLL fail-opened (TRUE) | kein Zugriff auf Daten |
+| Remote-Nicht-Admin (SMB) | Pipe über Netz öffnen | `ACCESS_DENIED` | kein Zugriff |
+| Bösartiger SYSTEM/Admin-Prozess | Pipe connecten und Frames mitlesen; LSASS-Speicher lesen | sähe Klartext **oder** direkt LSASS-Inhalt | auf einem DC bereits „game over“: derselbe Angreifer kann LSASS dumpen, Treiber laden, AD-Datenbank exfiltrieren |
+| Kernel-Angreifer | alles lesen | alles | game over, nicht adresierbar |
+| Pipe-Squatting vor Dienststart | gleichnamige Pipe anlegen | DLL schriebe in falsche Pipe | **abgewehrt**: `FILE_FLAG_FIRST_PIPE_INSTANCE` im Dienst + Server-Identitätsprüfung in der DLL (7.3) |
+
+Der entscheidende Punkt: **Das Passwort liegt während des
+`PasswordFilter`-Callbacks ohnehin im Klartext in LSASS.** Das ist die von
+Microsoft vorgesehene Architektur *jedes* Password-Filters. Verschlüsselung
+auf der Pipe würde nur Angreifer schützen, die Kernel-Puffer lesen können,
+aber nicht LSASS — ein praktisch nicht existierender Zwischenzustand. Die
+DACL ist die echte Zugriffsgrenze.
+
+### 7.3 Implementierte Härtungen
+
+1. **Anti-Squatting (Dienst)**: Die erste Pipe-Instanz wird mit
+   `FILE_FLAG_FIRST_PIPE_INSTANCE` angelegt. Existiert der Name bereits
+   (Impostor vor Dienststart), schlägt die Erzeugung fehl, der Dienst
+   verweigert das Binden und schreibt einen Error-Event — er sendet
+   niemals in eine fremde Pipe. (Der Flag gilt pro Namen und wird deshalb
+   nur für die erste Instanz gesetzt; danach schützt die Exklusivität des
+   Namens selbst.)
+2. **Server-Identitätsprüfung (DLL)**: Nach dem Connect prüft die DLL mit
+   `GetNamedPipeServerProcessId` + `QueryFullProcessImageNameW`, dass der
+   Pipe-Server wirklich `adpasssvc.exe` ist. Jeder Fehler (falscher Name,
+   API-Fail, `OpenProcess` verweigert) → Verbindung wird **vor dem Senden**
+   geschlossen → Fail-open. Testbar ohne DC:
+   `harness mockserver` (Impostor-Pipe) + `harness dll …` → DLL darf nichts senden.
+
+### 7.4 Betrachtete und verworfene Härtungen
+
+- **Server-PID-Check war originally Teil der Verschlüsselungsdebatte** und
+  wurde als Kompromiss implementiert (siehe oben) — geringe DLL-Komplexität,
+  messbarer Nutzen.
+- **Verschlüsselung der Pipe** (AES-GCM mit Session-Key-Handshake): bewusst
+  verworfen — siehe Anhang F. Hauptgründe: lsass-inherent Klartext (7.2),
+  DLL-Komplexitätsrisiko, Key-Management.
+- **GetNamedPipeServerProcessId-Prüfung „in jedem Proxy“** etc. bleiben
+  unnötig, da die DACL die Zugriffsentscheidung trifft.
+
 ## Anhang A: objectSID / objectGUID ermitteln
 
 Auf einem Verwaltungssystem mit RSAT (Modul `ActiveDirectory`):
@@ -874,7 +948,61 @@ fehlgeschlagene Prädikat (z. B. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).
 **Gleichgewichtige Regeln:** Warn-Event 0x80000105 — eindeutige Weights
 vergeben (32 Bit Platz).
 
-## Anhang E: Sicherheitsmodell und Grenzen
+## Anhang F: Verschlüsselung — betrachtet und verworfen
+
+Während der Entwicklung wurde diskutiert, den Pipe-Datenstrom zu verschlüsseln.
+Entscheidung: **bewusst verworfen**. Diese Skizze bleibt erhalten, falls sich
+die Risikobewertung ändert.
+
+### F.1 Warum Klartext auf der Pipe akzeptabel ist
+
+Kurzform von Kapitel 7: Die DACL ist die Zugriffsgrenze; wer die Pipe lesen
+kann, kann auch LSASS lesen — und dort liegt das Passwort für den Callback
+ohnehin im Klartext. Verschlüsselung verschiebt keine Grenze, die jemand
+wirklich überschreiten könnte, ohne bereits „game over“ zu sein.
+
+### F.2 Verworfener Entwurf: Key per DLL-Export
+
+Idee: Der Dienst lädt bei Start die DLL und ruft einen Export auf, der einen
+frischen AES-Schlüssel übergibt. **Funktioniert prinzipbedingt nicht:**
+
+- DLL-Globalvariablen sind **pro Prozess**: Der Dienst bewaffnet damit seine
+  eigene DLL-Kopie — die Kopie in LSASS bleibt schlüssellos.
+- Jeder Export ist von jedem Prozess aufrufbar, der die DLL lädt: Ein
+  Angreifer könnte `SetKey` mit eigenem Schlüssel vor dem Dienst aufrufen
+  (Race beim Boot) → DoS/Fail-open, oder mit Shared Memory
+  (`#pragma data_seg(".shared")`, teilt Variablen über **alle** DLL-Instanzen)
+  den Schlüssel zwar auch in LSASS platzieren — aber dann liest **jeder**
+  Prozess, der die System32-DLL lädt, dieselbe Section → Schlüssel exponiert.
+
+### F.3 Der korrekte Entwurf (falls je benötigt): Session-Key-Handshake
+
+Nutzt das bestehende Ein-Verbindung-pro-Prüfung-Design:
+
+```
+DLL (LSASS)                                Service
+  CreateFile (DACL)                 ->     ConnectNamedPipe
+  MSG_HELLO  {protoVer}             ->
+                                    <-     MSG_SESSIONKEY {aes256-key}  (frisch, BCryptGenRandom)
+  MSG_VALIDATE  Payload AES-GCM     ->     (Header bleibt Klartext wegen Framing,
+  Verdict AES-GCM                   <-      Flag ADPASS_FLAG_ENCRYPTED, GCM-Tag im Frame)
+  Disconnect — Schlüssel genullt
+```
+
+- Kein persistenter Schlüssel im LSASS-Speicher (nur ms pro Aufruf)
+- Kein neuer DLL-Export (keine neue aufrufbare Angriffsfläche)
+- Einmal-Key pro Verbindung → Nonce-Wiederverwendung ausgeschlossen
+- Fehlverhalten bleibt Fail-open; Protokollversion im HELLO verhandelt;
+  Legacy-DLL erzeugt Warn-Event im Dienst
+- Konfigurationsschalter `RequireEncryption` (Default an) für
+  Migrationsfenster
+
+Aufwand geschätzt: ~150 Zeilen DLL + ~150 Zeilen Dienst + Protokoll v2.
+Nicht umgesetzt wegen F.1.
+
+Die detaillierte Pipe-Sicherheitsanalyse steht in Kapitel 7. Ergänzend:
+
+
 
 - **Fail-open überall**: Dienst aus, Timeout, Parsefehler, LDAP-Fehler →
   Standard-AD-Komplexität. Ein Konfigurationsfehler kann niemanden aussperren,

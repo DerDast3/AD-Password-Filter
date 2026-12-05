@@ -112,12 +112,26 @@ objectSID/objectGUID, event-log reference and a troubleshooting checklist.
   harder than stock AD — it can only be softer. Monitor the warning events.
 - Passwords exist in memory only (LSASS → DLL → pipe → service RAM); nothing
   is written to disk or network, buffers are zeroed.
-- The pipe is ACL'd to SYSTEM and Administrators; the mock test must run
-  elevated for the same reason.
+- The pipe is a local **kernel object**: data moves user buffer → kernel
+  buffer → user buffer, no network stack involved. Access is decided by the
+  pipe DACL (SYSTEM + Administrators only); remote SMB access
+  (`\\dc\pipe\…`) is checked against the same DACL.
+- The DLL verifies the pipe server's identity (process image must be
+  `ADpassSvc.exe`) and the service claims the pipe name exclusively
+  (`FILE_FLAG_FIRST_PIPE_INSTANCE`) — pipe squatting is detected and refused.
+- Plaintext on the pipe is a deliberate decision: during the
+  `PasswordFilter` callback the password is inherently in plaintext inside
+  LSASS anyway (true for *every* Windows password filter). Anyone able to
+  read the pipe can read LSASS directly. Full reasoning in `DOKU.md`,
+  chapter 7 (plus the considered-and-rejected encryption design in its
+  appendix).
+- The mock test must run elevated for the same DACL reason.
 - Rules should reference objectSID/objectGUID — cross-domain migrations
   (ADMT) create new identities and need a rules review.
 
 ## Status
 
 Production-ready core; a native Win32 rule editor (directory object picker)
-is planned. MIT licensed — see [LICENSE](LICENSE).
+is planned. Binaries are versioned via the embedded version resource
+(`common/version.h` is the single source) and published as GitHub releases
+(see `make_release.sh`). MIT licensed — see [LICENSE](LICENSE).

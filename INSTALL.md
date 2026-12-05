@@ -158,6 +158,30 @@ beim Start erzeugten Zufalls-Stop-Token durch die eigene Pipe (Fallback: direkte
 Flag). Der Token liegt nur im RAM; ein manueller Stopp ueber die Pipe ist nicht
 vorgesehen.
 
+## Versionen und Releases
+
+Die Version steht an genau einer Stelle: **`common/version.h`** (Major/Minor/
+Patch, Prerelease-Marker, Versions-String). Beim Build wird sie automatisch
+als Versions-Resource in alle drei Artefakte kompiliert — sichtbar unter
+Dateieigenschaften → Details bzw. `(Get-Item .\pwdfilter.dll).VersionInfo`.
+
+Release-Ablauf:
+
+1. `common/version.h` bumpen (z. B. `0.9.0-beta` → `1.0.0`, dabei
+   `ADP_VERSION_IS_PRERELEASE` auf `0` und `ADP_VERSION_PRERELEASE` auf `""`)
+2. `build_vs2022.bat` → die 3 Dateien aus `build\` in den `Release\`-Ordner kopieren
+3. `RELEASE_NOTES.md` anpassen (Text vor der Hash-Tabelle)
+4. `./make_release.sh` (Linux/bash; Optionen: `--dry-run`, `--draft`, `--force`)
+
+Das Skript prüft selbst: Vollständigkeit der drei Dateien, PE-x64-Format,
+eingebettete Versions-Resource (erkennt vergessene Rebuilds), Neuzustand
+gegenüber dem letzten Commit — und legt Tag, Release und Assets auf GitHub an.
+Das Zip `adpass-<version>-win64.zip` enthält Binaries + alle Markdown-Dokus.
+
+**Achtung bei DLL-Updates:** Eine neue DLL-Version muss auf **jedem
+beschreibbaren DC** neu ausgerollt und der DC **neu gestartet** werden —
+LSASS lädt Password-Filter nur beim Systemstart.
+
 ## Bekannte Einschränkungen
 
 - Brandneue Konten koennen beim ersten Setzen kurzzeitig nur ihre Default-Gruppen zeigen.

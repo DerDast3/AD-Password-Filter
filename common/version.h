@@ -1,0 +1,13 @@
+#ifndef ADPASS_VERSION_H
+#define ADPASS_VERSION_H
+
+#define ADP_VERSION_MAJOR 0
+#define ADP_VERSION_MINOR 9
+#define ADP_VERSION_PATCH 0
+
+#define ADP_VERSION_IS_PRERELEASE 1
+#define ADP_VERSION_PRERELEASE "-beta"
+
+#define ADP_VERSION_STRING "0.9.0-beta"
+
+#endif
