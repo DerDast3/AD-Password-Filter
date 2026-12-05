@@ -46,5 +46,6 @@ int adp_frame_build(uint32_t msg_type, uint32_t flags, uint32_t account_len,
 
 int adp_frame_parse(const uint8_t *buf, uint32_t len, adp_frame_header *hdr,
                     const uint8_t **payload, uint32_t *payload_len);
+int adp_frame_header_check(const uint8_t *buf, uint32_t len, adp_frame_header *hdr);
 
 #endif

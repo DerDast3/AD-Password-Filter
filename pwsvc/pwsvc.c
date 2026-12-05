@@ -367,6 +367,14 @@ static int write_full_ev(HANDLE pipe, HANDLE ev, const void *buf, uint32_t len)
     return n == len ? 0 : -1;
 }
 
+static int dbg_enabled(void)
+{
+    static int checked = -1;
+    if (checked < 0)
+        checked = GetEnvironmentVariableA("ADPASS_DEBUG", NULL, 0) > 0;
+    return checked;
+}
+
 static DWORD WINAPI client_thread(LPVOID arg)
 {
     HANDLE pipe = (HANDLE)arg;
@@ -384,14 +392,44 @@ static DWORD WINAPI client_thread(LPVOID arg)
     if (!ev || !frame)
         goto out;
 
-    if (read_full_ev(pipe, ev, frame, ADPASS_HEADER_SIZE) != 0)
+    if (read_full_ev(pipe, ev, frame, ADPASS_HEADER_SIZE) != 0) {
+        if (dbg_enabled()) fprintf(stderr, "[dbg] header read failed\n");
         goto out;
-    if (adp_frame_parse(frame, ADPASS_HEADER_SIZE, &hdr, &payload, &payload_len) != 0)
+    }
+    if (adp_frame_header_check(frame, ADPASS_HEADER_SIZE, &hdr) != 0) {
+        if (dbg_enabled()) fprintf(stderr, "[dbg] header check failed (magic=%08x type=%u plen=%u)\n",
+                                   (unsigned)hdr.magic, (unsigned)hdr.msg_type, (unsigned)hdr.payload_len);
         goto out;
-    if (read_full_ev(pipe, ev, frame + ADPASS_HEADER_SIZE, payload_len) != 0)
+    }
+    payload_len = hdr.payload_len;
+    if (read_full_ev(pipe, ev, frame + ADPASS_HEADER_SIZE, payload_len) != 0) {
+        if (dbg_enabled()) fprintf(stderr, "[dbg] payload read failed (%u bytes)\n", payload_len);
         goto out;
-    if (adp_frame_parse(frame, ADPASS_HEADER_SIZE + payload_len, &hdr, &payload, &payload_len) != 0)
+    }
+    if (dbg_enabled()) {
+        char hx[120];
+        DWORD i;
+        for (i = 0; i < ADPASS_HEADER_SIZE; i++)
+            snprintf(hx + i * 3, 4, "%02x ", frame[i]);
+        hx[95] = 0;
+        fprintf(stderr, "[dbg] recv hdr: %s (len=%u payload=%u)\n", hx,
+                (unsigned)(ADPASS_HEADER_SIZE + payload_len), (unsigned)payload_len);
+    }
+    if (adp_frame_parse(frame, ADPASS_HEADER_SIZE + payload_len, &hdr, &payload, &payload_len) != 0) {
+        if (dbg_enabled()) fprintf(stderr, "[dbg] full parse failed\n");
         goto out;
+    }
+    if (dbg_enabled()) {
+        char hx[200];
+        DWORD i;
+        for (i = 0; i < 32 && i < ADPASS_HEADER_SIZE + payload_len; i++)
+            snprintf(hx + i * 3, 4, "%02x ", frame[i]);
+        hx[96] = 0;
+        fprintf(stderr, "[dbg] frame hdr: %s\n", hx);
+        fprintf(stderr, "[dbg] frame ok: type=%u acc=%u full=%u pwd=%u payload=%u\n",
+                (unsigned)hdr.msg_type, (unsigned)hdr.account_len,
+                (unsigned)hdr.fullname_len, (unsigned)hdr.pwd_len, (unsigned)payload_len);
+    }
 
     if (hdr.msg_type == ADPASS_MSG_STOP) {
         char token[ADPASS_STOP_TOKEN_CHARS + 1];
@@ -426,8 +464,10 @@ static DWORD WINAPI client_thread(LPVOID arg)
 
         if ((hdr.account_len % 2) || (hdr.fullname_len % 2) || (hdr.pwd_len % 2))
             goto out;
+        if (dbg_enabled()) fprintf(stderr, "[dbg] validate_process enter\n");
         validate_process(account, hdr.fullname_len ? fullname : NULL,
                          hdr.pwd_len ? password : NULL, &verdict32);
+        if (dbg_enabled()) fprintf(stderr, "[dbg] validate_process done, verdict=%u\n", (unsigned)verdict32);
         verdict = verdict32;
     } else {
         goto out;

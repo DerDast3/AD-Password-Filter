@@ -92,6 +92,18 @@ static int g_domsid_ok = 0;
 
 /* ---------------- small helpers ---------------- */
 
+static void lv_add_column(HWND lv, const wchar_t *text, int width, int sub)
+{
+    LVCOLUMNW c;
+
+    memset(&c, 0, sizeof(c));
+    c.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+    c.pszText = (LPWSTR)text;
+    c.cx = width;
+    c.iSubItem = sub;
+    ListView_InsertColumn(lv, sub, &c);
+}
+
 static void Statusf(const wchar_t *fmt, ...)
 {
     wchar_t buf[1024];
@@ -102,6 +114,23 @@ static void Statusf(const wchar_t *fmt, ...)
     va_end(ap);
     buf[1023] = 0;
     SetDlgItemTextW(g_main, IDC_STATUS, buf);
+}
+
+/* mingw _vsnwprintf does not reliably support %hs - narrow strings are
+   converted at the call site and passed as %ls instead. */
+static wchar_t *widen(const char *s)
+{
+    uint16_t *w = NULL;
+    size_t n = 0;
+
+    if (adp_utf8_to_utf16(s, strlen(s), &w, &n) == 0 && w)
+        return (wchar_t *)w;
+    {
+        wchar_t *empty = (wchar_t *)malloc(sizeof(wchar_t));
+        if (empty)
+            empty[0] = 0;
+        return empty;
+    }
 }
 
 static void MarkDirty(void)
@@ -756,7 +785,11 @@ static wchar_t *rule_display(int i)
     head[sizeof(head) - 1] = '\0';
     if (n > 60)
         strcpy(head + 57, "...");
-    _snwprintf(buf, 512, L"%02u  W=%-6u %hs", (unsigned)(i + 1), g_rules[i].weight, head);
+    {
+        wchar_t *w = widen(head);
+        _snwprintf(buf, 512, L"%02u  W=%-6u %ls", (unsigned)(i + 1), g_rules[i].weight, w);
+        free(w);
+    }
     buf[511] = 0;
     return buf;
 }
@@ -1082,7 +1115,7 @@ static void gui_apply(void)
 
     gui_save_all_ui();
     if (gui_validate(err, sizeof(err)) != 0) {
-        Statusf(L"NOT applied: %hs", err);
+        { wchar_t *w = widen(err); Statusf(L"NOT applied: %ls", w); free(w); }
         return;
     }
     reg_write_all();
@@ -1196,7 +1229,7 @@ static INT_PTR CALLBACK rules_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 adp_node_free(ast);
                 Statusf(L"Condition syntax OK.");
             } else
-                Statusf(L"Condition error: %hs", perr);
+                { wchar_t *w = widen(perr); Statusf(L"Condition error: %ls", w); free(w); }
             break;
         }
         case IDC_R_TOTEST: {
@@ -1250,7 +1283,7 @@ static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 if (adp_ci_eq(g_policies[i].name, name))
                     exists = 1;
             if (exists) {
-                Statusf(L"Policy '%hs' already exists.", name);
+                { wchar_t *w = widen(name); Statusf(L"Policy '%ls' already exists.", w); free(w); }
                 break;
             }
             if (g_npolicies < MAX_POLICIES) {
@@ -1297,8 +1330,11 @@ static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
-    (void)h;
     switch (msg) {
+    case WM_INITDIALOG:
+        lv_add_column(Dlg(2, IDC_V_LIST), L"Value name", 130, 0);
+        lv_add_column(Dlg(2, IDC_V_LIST), L"Regex", 300, 1);
+        return TRUE;
     case WM_NOTIFY: {
         NMHDR *nm = (NMHDR *)lp;
         if (nm->idFrom == IDC_V_LIST && nm->code == LVN_ITEMCHANGED) {
@@ -1330,7 +1366,7 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 r = rex_compile(rx, REX_NOCASE, rerr, sizeof(rerr));
                 if (!r) {
-                    Statusf(L"Regex error: %hs", rerr);
+                    { wchar_t *w = widen(rerr); Statusf(L"Regex error: %ls", w); free(w); }
                     break;
                 }
                 if (sample[0])
@@ -1360,7 +1396,7 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 char rerr[128];
                 rex_t *r = rex_compile(rx, REX_NOCASE, rerr, sizeof(rerr));
                 if (!r) {
-                    Statusf(L"Regex error: %hs", rerr);
+                    { wchar_t *w = widen(rerr); Statusf(L"Regex error: %ls", w); free(w); }
                     break;
                 }
                 rex_free(r);
@@ -1414,7 +1450,7 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 if (adp_ci_eq(g_groups[i].group, name))
                     exists = 1;
             if (exists) {
-                Statusf(L"Group '%hs' already exists.", name);
+                { wchar_t *w = widen(name); Statusf(L"Group '%ls' already exists.", w); free(w); }
                 break;
             }
             if (g_ngroups < MAX_PATGROUPS) {
@@ -1458,17 +1494,20 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
-    (void)h;
     switch (msg) {
+    case WM_INITDIALOG:
+        lv_add_column(Dlg(3, IDC_K_LIST), L"Nice name", 140, 0);
+        lv_add_column(Dlg(3, IDC_K_LIST), L"RID or full SID", 180, 1);
+        return TRUE;
+    case WM_APP + 2:
+        kg_selection_changed((int)wp);
+        break;
     case WM_NOTIFY: {
         NMHDR *nm = (NMHDR *)lp;
         if (nm->idFrom == IDC_K_LIST && nm->code == LVN_ITEMCHANGED) {
             NMLISTVIEW *nml = (NMLISTVIEW *)lp;
-            if (nml->uNewState & LVIS_SELECTED) {
-                int sel = nml->iItem;
-                if (sel != g_selKG)
-                    kg_selection_changed(sel);
-            }
+            if ((nml->uNewState & LVIS_SELECTED) && nml->iItem != g_selKG)
+                PostMessageW(h, WM_APP + 2, (WPARAM)nml->iItem, 0);   /* deferred: rebuild inside the notify is re-entrant */
         }
         break;
     }
@@ -1512,7 +1551,7 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                         LPSTR s = NULL;
                         if (adp_sid_from_domain_rid(&g_domsid, (uint32_t)rid, &full) == 0 &&
                             ConvertSidToStringSidA((PSID)full.bytes, &s)) {
-                            Statusf(L"RID OK - group SID: %hs", s);
+                            { wchar_t *w = widen(s); Statusf(L"RID OK - group SID: %ls", w); free(w); }
                             LocalFree(s);
                             adp_sid_free(&full);
                         }
@@ -1557,8 +1596,7 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         case IDC_K_DEL:
             if (g_selKG >= 0 && g_selKG < g_nknown) {
-                Statusf(L"Deleted '%hs'. Note: built-in entries are re-seeded by the service at its next start.",
-                        g_known[g_selKG].alias);
+                { wchar_t *w = widen(g_known[g_selKG].alias); Statusf(L"Deleted '%ls'. Note: built-in entries are re-seeded by the service at its next start.", w); free(w); }
                 memmove(&g_known[g_selKG], &g_known[g_selKG + 1],
                         sizeof(GUI_KG) * (size_t)(g_nknown - g_selKG - 1));
                 g_nknown--;
@@ -1635,7 +1673,7 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (g_selRules >= 0 && g_selRules < g_nrules) {
                 rules_save_ui(g_selRules);
                 set_edit_utf8(h, IDC_T_COND, g_rules[g_selRules].condition);
-                Statusf(L"Condition of rule %hs copied.", g_rules[g_selRules].id);
+                { wchar_t *w = widen(g_rules[g_selRules].id); Statusf(L"Condition of rule %ls copied.", w); free(w); }
             } else {
                 get_edit_utf8(g_tabWnd[0], IDC_R_COND, cond, sizeof(cond));
                 set_edit_utf8(h, IDC_T_COND, cond);
