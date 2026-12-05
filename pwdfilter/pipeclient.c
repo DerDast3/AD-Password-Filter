@@ -1,6 +1,46 @@
 #include "../common/protocol.h"
 
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <windows.h>
+
+static BOOL is_trusted_server(HANDLE pipe)
+{
+    static const WCHAR expected[] = L"adpasssvc.exe";
+    ULONG pid = 0;
+    HANDLE proc;
+    WCHAR path[MAX_PATH];
+    DWORD size = MAX_PATH;
+    size_t elen, plen, off, i;
+    BOOL ok = FALSE;
+
+    if (!GetNamedPipeServerProcessId(pipe, &pid))
+        return FALSE;
+    proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!proc)
+        return FALSE;
+    if (QueryFullProcessImageNameW(proc, 0, path, &size) && size > 0) {
+        elen = (sizeof(expected) / sizeof(expected[0])) - 1;
+        plen = (size_t)size;
+        if (plen >= elen) {
+            off = plen - elen;
+            ok = TRUE;
+            for (i = 0; i < elen; i++) {
+                WCHAR a = path[off + i];
+                WCHAR b = expected[i];
+                if (a >= L'A' && a <= L'Z')
+                    a += 32;
+                if (a != b) {
+                    ok = FALSE;
+                    break;
+                }
+            }
+        }
+    }
+    CloseHandle(proc);
+    return ok;
+}
 
 int adp_pipe_call(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
 {
@@ -26,7 +66,10 @@ int adp_pipe_call(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
     }
     if (h == INVALID_HANDLE_VALUE)
         return -1;
-
+    if (!is_trusted_server(h)) {
+        CloseHandle(h);
+        return -1;
+    }
     ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!ev) {
         CloseHandle(h);

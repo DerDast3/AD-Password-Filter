@@ -467,6 +467,43 @@ done:
 
 #endif
 
+#ifdef _WIN32
+static int cmd_mockserver(void)
+{
+    HANDLE pipe;
+    DWORD avail = 0;
+    int i;
+
+    pipe = CreateNamedPipeW(ADPASS_PIPE_NAME_W, PIPE_ACCESS_DUPLEX,
+                            PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, NULL);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        printf("CreateNamedPipe failed (error %lu)\n", (unsigned long)GetLastError());
+        return 1;
+    }
+    printf("Impostor pipe '%ls' created (server process: harness.exe).\n", ADPASS_PIPE_NAME_W);
+    printf("Waiting for a client (e.g. 'harness dll ...') to connect...\n");
+    if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) {
+        printf("ConnectNamedPipe failed (error %lu)\n", (unsigned long)GetLastError());
+        CloseHandle(pipe);
+        return 1;
+    }
+    printf("Client connected. Waiting up to 5 seconds for data...\n");
+    for (i = 0; i < 50; i++) {
+        if (PeekNamedPipe(pipe, NULL, 0, NULL, &avail, NULL) && avail > 0)
+            break;
+        Sleep(100);
+    }
+    if (avail > 0)
+        printf("DEFENSE FAILED: client sent %lu bytes to an impostor server!\n", (unsigned long)avail);
+    else
+        printf("OK: client sent nothing - server identity check works.\n");
+    DisconnectNamedPipe(pipe);
+    CloseHandle(pipe);
+    return 0;
+}
+
+#endif
+
 static void test_sid_host(void)
 {
     adp_sid a, b;
@@ -521,6 +558,10 @@ static int real_main(int argc, char **argv)
                "  harness validate <account> <fullname> <password> [set|change]\n"
                "  harness dll <account> <fullname> <password> [set|change] [--dll <path>]\n"
                "  harness stop\n"
+#ifdef _WIN32
+               "  harness mockserver  (impostor pipe to verify the DLL server check)\n"
+#endif
+
 #endif
         );
         return 2;
@@ -684,6 +725,8 @@ static int real_main(int argc, char **argv)
     }
     if (strcmp(argv[1], "stop") == 0)
         return cmd_stop();
+    if (strcmp(argv[1], "mockserver") == 0)
+        return cmd_mockserver();
 #endif
     printf("unknown mode %s\n", argv[1]);
     return 2;

@@ -1,4 +1,7 @@
 #include <winsock2.h>
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <windows.h>
 #include <bcrypt.h>
 #include <sddl.h>
@@ -490,22 +493,38 @@ static void listener_loop(void)
     sa.bInheritHandle = FALSE;
 
     while (g_keep_running) {
+        static LONG first_created = 0;
         HANDLE pipe;
         OVERLAPPED ov;
         DWORD wait, transferred = 0;
         HANDLE hs[2];
+        DWORD open_flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+
+        if (InterlockedCompareExchange(&first_created, 0, 0) == 0)
+            open_flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
 
         pipe = CreateNamedPipeW(ADPASS_PIPE_NAME_W,
-                                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                open_flags,
                                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
                                 PIPE_UNLIMITED_INSTANCES,
                                 ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD,
                                 ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD,
                                 0, &sa);
         if (pipe == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+            if (err == ERROR_ACCESS_DENIED && InterlockedCompareExchange(&first_created, 0, 0) == 0) {
+                static LONG squat_warned = 0;
+                if (InterlockedCompareExchange(&squat_warned, 1, 0) == 0) {
+                    adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL,
+                                   L"pipe name already in use before service created it"
+                                   L" (possible impostor/squatting); refusing to bind, retrying",
+                                   NULL, NULL);
+                }
+            }
             Sleep(500);
             continue;
         }
+        InterlockedExchange(&first_created, 1);
 
         memset(&ov, 0, sizeof(ov));
         ov.hEvent = g_connect_event;
