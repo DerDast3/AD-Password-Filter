@@ -48,8 +48,10 @@ RELDIR=Release
 FILES=(pwdfilter.dll ADpassSvc.exe harness.exe)
 [ -d "$RELDIR" ] || FAIL "$RELDIR/ existiert nicht"
 
-COMMIT_TS=$(git log -1 --format=%ct 2>/dev/null || echo 0)
-echo "Letzter Commit: $(date -u -d @$COMMIT_TS '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo "$COMMIT_TS")"
+# nur build-relevante Commits zaehlen (Doku-/Notes-Commits invalidieren keine Binaries)
+BUILD_RELEVANT="Makefile build_vs2022.bat common pwdfilter pwsvc test"
+COMMIT_TS=$(git log -1 --format=%ct -- $BUILD_RELEVANT 2>/dev/null || echo 0)
+echo "Letzter build-relevanter Commit: $(date -u -d @$COMMIT_TS '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo "$COMMIT_TS")"
 
 for f in "${FILES[@]}"; do
   p="$RELDIR/$f"
