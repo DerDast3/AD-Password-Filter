@@ -2051,27 +2051,17 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
         return 1;
     }
     {
-        /* Fenster auf die an den Font angepasste Layout-Groesse bringen und zentrieren */
-        (void)wr;
-        HDC hdc = GetDC(mainwnd);
-        HFONT of = (HFONT)SelectObject(hdc, DszFont());
-        TEXTMETRICW tm;
-        int dlux, dluy, w, hh, sx, sy;
-
-        GetTextMetricsW(hdc, &tm);
-        dlux = tm.tmAveCharWidth / 4;
-        dluy = tm.tmHeight / 8;
-        if (dlux < 1) dlux = 1;
-        if (dluy < 1) dluy = 1;
-        SelectObject(hdc, of);
-        ReleaseDC(mainwnd, hdc);
-        w = 460 * dlux;
-        hh = 336 * dluy;
-        sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-        sy = (GetSystemMetrics(SM_CYSCREEN) - hh) / 2;
-        if (sx < 0) sx = 0;
-        if (sy < 0) sy = 0;
-        SetWindowPos(mainwnd, NULL, sx, sy, w, hh, SWP_NOZORDER);
+        /* Fenster auf die vom gepatchten Font resultierende Groesse bringen und zentrieren */
+        {
+            RECT rc;
+            int wx, wy;
+            GetWindowRect(mainwnd, &rc);
+            wx = (GetSystemMetrics(SM_CXSCREEN) - (rc.right - rc.left)) / 2;
+            wy = (GetSystemMetrics(SM_CYSCREEN) - (rc.bottom - rc.top)) / 2;
+            if (wx < 0) wx = 0;
+            if (wy < 0) wy = 0;
+            SetWindowPos(mainwnd, NULL, wx, wy, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        }
     }
     ShowWindow(mainwnd, SW_SHOW);
 
