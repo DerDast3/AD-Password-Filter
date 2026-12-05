@@ -23,5 +23,9 @@ Erstes öffentliches Test-Release des madeByDast AD-Passwortfilters.
 
 ## Integrität
 
-| Datei | SHA256 |
-|---|---|
+Alle Binaries sind Authenticode-signiert; die FileVersion trägt den
+Signier-Zähler (3. Stelle) und das Signierdatum als Tage seit 1.1.1900
+(4. Stelle).
+
+| Datei | SHA256 | Version |
+|---|---|---|

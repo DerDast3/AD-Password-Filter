@@ -53,15 +53,16 @@ BUILD_RELEVANT="Makefile build_vs2022.bat common pwdfilter pwsvc test"
 COMMIT_TS=$(git log -1 --format=%ct -- $BUILD_RELEVANT 2>/dev/null || echo 0)
 echo "Letzter build-relevanter Commit: $(date -u -d @$COMMIT_TS '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo "$COMMIT_TS")"
 
+declare -a FILEVER_TXT=()
+IDX=0
 for f in "${FILES[@]}"; do
   p="$RELDIR/$f"
   [ -f "$p" ] || FAIL "$p fehlt - erst build_vs2022.bat laufen lassen und die 3 Dateien kopieren"
 
-  head -c 2 "$p" | grep -q "MZ" || FAIL "$p ist keine PE-Datei (kein MZ-Header)"
-
-  python3 - "$p" "$VERSION" <<'PYEOF'
-import struct, sys
+  OUT=$(python3 - "$p" "$VERSION" "$FORCE" <<'PYCHK'
+import struct, sys, os, datetime
 path, version = sys.argv[1], sys.argv[2]
+force = sys.argv[3] == '1'
 data = open(path, 'rb').read()
 if len(data) < 0x40 or data[:2] != b'MZ':
     sys.exit("kein MZ-Header")
@@ -71,28 +72,49 @@ if pe + 6 > len(data) or data[pe:pe+4] != b'PE\x00\x00':
 machine = struct.unpack_from('<H', data, pe + 4)[0]
 if machine != 0x8664:
     sys.exit(f"kein x64-PE (machine=0x{machine:04x})")
-v16 = version.encode('utf-16-le')
-if v16 not in data:
+if version.encode('utf-16-le') not in data:
     sys.exit(f"Versions-Resource enthaelt nicht '{version}' - Binary zu alt? (version.h geaendert, aber nicht neu gebaut?)")
-PYEOF
-  [ $? -eq 0 ] || FAIL "$p: PE-/Versionspruefung fehlgeschlagen (siehe oben)"
+
+# VS_FIXEDFILEINFO: Signatur 0xFEEF04BD; +8 dwFileVersionMS (major<<16|minor), +12 dwFileVersionLS (patch<<16|build)
+i = data.find(b'\xbd\x04\xef\xfe')
+if i < 0 or i + 16 > len(data):
+    sys.exit("keine VS_FIXEDFILEINFO gefunden")
+ms, ls = struct.unpack_from('<II', data, i + 8)
+f3, f4 = ls >> 16, ls & 0xFFFF
+
+mtday = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.UTC).date()
+sign_day = datetime.date(1900, 1, 1) + datetime.timedelta(days=f4)
+
+if f3 == 0 and f4 == 0:
+    print("unsigniert")
+else:
+    if sign_day < mtday - datetime.timedelta(days=1) and not force:
+        sys.exit(f"Signier-Datum {sign_day.isoformat()} liegt vor dem Build-Datum {mtday.isoformat()} - unplausibel (--force zum Uebersteuern)")
+    print(f"signiert, FileVersion {ms >> 16}.{ms & 0xFFFF}.{f3}.{f4}, Signier-Datum {sign_day.isoformat()}")
+PYCHK
+)
+  [ $? -eq 0 ] || FAIL "$p: Pruefung fehlgeschlagen: $OUT"
 
   FILE_TS=$(stat -c %Y "$p")
   if [ "$FILE_TS" -lt "$COMMIT_TS" ] && [ "$FORCE" -ne 1 ]; then
-    FAIL "$p ist aelter als der letzte Commit - wirklich frisch gebaut? (--force zum Uebersteuern)"
+    FAIL "$p ist aelter als der letzte build-relevante Commit - wirklich frisch gebaut? (--force zum Uebersteuern)"
   fi
-  echo "OK: $f  ($(stat -c '%s' "$p") Bytes, gebaut $(date -u -d @$FILE_TS '+%Y-%m-%d %H:%M:%S UTC'))"
+  echo "OK: $f  ($(stat -c '%s' "$p") Bytes, $OUT)"
+  FILEVER_TXT+=("$OUT")
 done
 
 # ---------- 3. Hashes ----------
 echo
 echo "SHA256:"
 HASHES=""
+IDX=0
 for f in "${FILES[@]}"; do
   h=$(sha256sum "$RELDIR/$f" | cut -d' ' -f1)
+  fv="${FILEVER_TXT[$IDX]:-}"
+  IDX=$((IDX+1))
   HASHES="$HASHES
-| \`$f\` | \`$h\` |"
-  echo "  $h  $f"
+| \`$f\` | \`$h\` | $fv |"
+  echo "  $h  $f  ($fv)"
 done
 
 # ---------- 4. Zip bauen ----------
