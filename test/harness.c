@@ -738,7 +738,7 @@ static int real_main(int argc, char **argv)
                             argc > 5 && strcmp(argv[5], "set") == 0);
     }
     if (strcmp(argv[1], "dll") == 0) {
-        const char *dll_path = "pwdfilter.dll";
+        const char *dll_path = "dastsPwdFilter.dll";
         int i, drop = 0;
         char *args[8];
         int n = 0;

@@ -25,9 +25,9 @@ BEGIN
             VALUE "CompanyName",      "madeByDast"
             VALUE "FileDescription",  "madeByDast ADpass password filter"
             VALUE "FileVersion",      _VERFILE
-            VALUE "InternalName",     "pwdfilter"
+            VALUE "InternalName",     "dastsPwdFilter"
             VALUE "LegalCopyright",   "Copyright (C) 2026 madeByDast"
-            VALUE "OriginalFilename", "pwdfilter.dll"
+            VALUE "OriginalFilename", "dastsPwdFilter.dll"
             VALUE "ProductName",      "madeByDast ADpass"
             VALUE "ProductVersion",   _VERFILE
         END

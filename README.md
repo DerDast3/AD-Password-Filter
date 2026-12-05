@@ -16,7 +16,7 @@ Plaintext passwords never leave the machine.
 ```
 LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 +---------------------------+   named     +------------------------------------+
-| pwdfilter.dll             |  pipe       |  multithreaded pipe server         |
+| dastsPwdFilter.dll        |  pipe       |  multithreaded pipe server         |
 |  PasswordFilter() ------- | madeByDast\ |  -> LsaLookupNames2   (SID)        |
 |  on any error: TRUE       | ADpassSvc   |  -> LDAP localhost    (DN, groups)  |
 |                           | <---------- |  -> rule evaluation  (Condition)   |
@@ -73,9 +73,9 @@ Quick interactive test without installing anything (on Windows):
 
 Deploy (condensed — full details in [INSTALL.md](INSTALL.md)):
 
-1. copy `pwdfilter.dll` to `C:\Windows\System32`
+1. copy `dastsPwdFilter.dll` to `C:\Windows\System32`
 2. install `ADpassSvc.exe` as a service and start it
-3. add `pwdfilter` to `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages`
+3. add `dastsPwdFilter` to `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages`
 4. reboot **every writable DC**
 
 Test safely **before** touching LSASS:
@@ -110,7 +110,7 @@ objectSID/objectGUID, event-log reference and a troubleshooting checklist.
 | Path | Content |
 |---|---|
 | `common/` | portable building blocks: pipe protocol, regex engine, UTF/SID helpers |
-| `pwdfilter/` | the LSASS DLL (exports `InitializeChangeNotify`, `PasswordFilter`) |
+| `pwdfilter/` | the LSASS DLL `dastsPwdFilter.dll` (exports `InitializeChangeNotify`, `PasswordFilter`) |
 | `pwsvc/` | the service: pipe server, AD queries, rule engine, cache, patterns, events |
 | `test/harness.c` | test tool: selftest, rule parser, DSL evaluation, LSASS mock, pipe client |
 | `INSTALL.md` | build + deployment on Domain Controllers (German) |

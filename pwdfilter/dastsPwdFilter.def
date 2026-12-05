@@ -1,4 +1,4 @@
-LIBRARY pwdfilter
+LIBRARY dastsPwdFilter
 EXPORTS
     InitializeChangeNotify
     PasswordFilter

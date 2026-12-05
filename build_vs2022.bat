@@ -43,8 +43,8 @@ rc /nologo /i ..\common /fo ver_app.res ..\common\version_app.rc
 popd
 if errorlevel 1 exit /b 1
 
-echo [2/5] build\pwdfilter.dll
-cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\pwdfilter.dll /link /DEF:pwdfilter\pwdfilter.def /IMPLIB:build\pwdfilter.lib
+echo [2/5] build\dastsPwdFilter.dll
+cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\dastsPwdFilter.dll /link /DEF:pwdfilter\dastsPwdFilter.def /IMPLIB:build\dastsPwdFilter.lib
 if errorlevel 1 exit /b 1
 
 echo [3/5] build\ADpassSvc.exe
@@ -60,11 +60,11 @@ build\harness.exe selftest
 if errorlevel 1 exit /b 1
 
 echo.
-dumpbin /EXPORTS build\pwdfilter.dll | findstr /i "PasswordFilter InitializeChangeNotify" >nul
+dumpbin /EXPORTS build\dastsPwdFilter.dll | findstr /i "PasswordFilter InitializeChangeNotify" >nul
 if errorlevel 1 (
-  echo WARNING: pwdfilter.dll does not export InitializeChangeNotify/PasswordFilter!
+  echo WARNING: dastsPwdFilter.dll does not export InitializeChangeNotify/PasswordFilter!
   exit /b 1
 )
 echo Done:
-echo   build\pwdfilter.dll  build\ADpassSvc.exe  build\harness.exe
+echo   build\dastsPwdFilter.dll  build\ADpassSvc.exe  build\harness.exe
 exit /b 0

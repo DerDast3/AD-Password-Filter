@@ -1,6 +1,6 @@
 # madeByDast ADpass — Installation & Operation
 
-A password filter for Active Directory: a small LSASS DLL (`pwdfilter.dll`)
+A password filter for Active Directory: a small LSASS DLL (`dastsPwdFilter.dll`)
 does not check passwords itself — it asks a local service (`ADpassSvc.exe`)
 on the same Domain Controller via a named pipe. If the service is not
 running (or does not answer), **only the stock AD password complexity**
@@ -13,7 +13,7 @@ scenarios in regedit format — is covered in [DOKU.md](DOKU.md).**
 
 | File | Purpose |
 |---|---|
-| `build/pwdfilter.dll` | LSASS password filter (pipe client only, fail-open) |
+| `build/dastsPwdFilter.dll` | LSASS password filter (pipe client only, fail-open) |
 | `build/ADpassSvc.exe` | service: pipe server, AD queries, rule evaluator |
 | `build/harness.exe` | test tool (Windows): `selftest`, `regex`, `rule`, `eval`, `validate`, `dll`, `stop`, `mockserver` |
 | `build/harness_host` | test tool (Linux, native): `selftest`, `regex`, `rule`, `eval` |
@@ -39,9 +39,9 @@ The script builds with `cl.exe` (no mingw involved):
   depends on KERNEL32/ADVAPI32)
 - `/GS`, `/O2`, `/std:c11`
 - message table via `mc.exe` + `rc.exe` (instead of windmc/windres)
-- DLL exports via `pwdfilter\pwdfilter.def` (/DEF:)
+- DLL exports via `pwdfilter\dastsPwdFilter.def` (/DEF:)
 
-Result in `build\`: `pwdfilter.dll`, `ADpassSvc.exe`, `harness.exe`
+Result in `build\`: `dastsPwdFilter.dll`, `ADpassSvc.exe`, `harness.exe`
 + `harness.exe selftest` runs automatically as a smoke test.
 
 The resources (`mc`/`rc`) are built in step [1/5] **before** the first link
@@ -49,7 +49,7 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 
 ## Rollout to every writable DC
 
-1. copy `pwdfilter.dll` to `C:\Windows\System32\` (x64).
+1. copy `dastsPwdFilter.dll` to `C:\Windows\System32\` (x64).
 2. copy `ADpassSvc.exe` e.g. to `C:\Program Files\madeByDast\ADpass\`.
 3. install and start the service (elevated):
 
@@ -70,17 +70,15 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 4. register the DLL (REG_MULTI_SZ, name **without** path/extension):
 
        HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages
-           keep existing entries, append "pwdfilter"
+           keep existing entries, append "dastsPwdFilter"
 
    **Caution — the entry name must be unique and must not be confused with
    Microsoft components.** Typical existing entries on a DC: `rassfm`,
    `scecli` and `PwdFilt` (the built-in Windows password filter
    `pwdfilt.dll`). Never remove or replace those — append our entry.
    Every entry names a DLL that LSASS loads from System32; a name clash
-   with another vendor's DLL would overwrite the file on copy. (If this
-   ever becomes a concern, the DLL can be renamed to a branded name such
-   as `madeByDastPwFilt.dll` — the registry entry then uses the same name
-   without extension.)
+   with another vendor's DLL would overwrite the file on copy. Our name
+   `dastsPwdFilter` is deliberately branded to stay unique.
 
 5. **reboot the DC** (LSASS loads filters only at startup).
 
@@ -137,11 +135,11 @@ service or started with RUN.
 
 On the DC (service running): `harness.exe validate <user> <fullname> <pwd> [set|change]`.
 
-## LSASS mock: test pwdfilter.dll WITHOUT Notification Packages
+## LSASS mock: test dastsPwdFilter.dll WITHOUT Notification Packages
 
 `harness.exe dll` loads the real DLL the way LSASS would (LoadLibrary +
 direct calls to `InitializeChangeNotify` and `PasswordFilter`). The DC
-stays untouched — as long as `pwdfilter` is **not** listed under
+stays untouched — as long as `dastsPwdFilter` is **not** listed under
 `Notification Packages` and no reboot happened, LSASS is not involved.
 
     harness.exe dll <account> <fullname> <password> [set|change] [--dll <path>]
@@ -154,14 +152,14 @@ stays untouched — as long as `pwdfilter` is **not** listed under
 Procedure on the DC:
 
 1. install/start `ADpassSvc.exe` (see above), do **not** register
-   `pwdfilter.dll` yet
+   `dastsPwdFilter.dll` yet
 2. elevated (Administrator) shell: `harness.exe dll jdoe "John Doe" "Testpasswort1!"`
 3. expectation: `InitializeChangeNotify -> TRUE` and the verdict of your
    rules (accept/reject per `Rules\` in the registry); rejects appear in
    the event log like real password changes
 4. stop the service and repeat step 2: `PasswordFilter -> TRUE`
    (fail-open, stock AD applies) — verify exactly this behavior!
-5. only when everything fits: add `pwdfilter` to `Notification Packages`
+5. only when everything fits: add `dastsPwdFilter` to `Notification Packages`
    + reboot
 
 Note: the pipe DACL allows only SYSTEM and Administrators — start the mock
@@ -184,7 +182,7 @@ pipe is not intended.
 The version lives in exactly one place: **`common/version.h`** (major/minor/
 patch, prerelease marker, version string). At build time it is compiled
 automatically as a version resource into all three artifacts — visible in
-file properties → details, or via `(Get-Item .\pwdfilter.dll).VersionInfo`.
+file properties → details, or via `(Get-Item .\dastsPwdFilter.dll).VersionInfo`.
 
 Release flow:
 

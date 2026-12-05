@@ -45,7 +45,7 @@ echo "Version from common/version.h: $VERSION  (tag $TAG, prerelease=$IS_PRERELE
 
 # ---------- 2. Release-Ordner pruefen ----------
 RELDIR=Release
-FILES=(pwdfilter.dll ADpassSvc.exe harness.exe)
+FILES=(dastsPwdFilter.dll ADpassSvc.exe harness.exe)
 [ -d "$RELDIR" ] || FAIL "$RELDIR/ does not exist"
 
 # nur build-relevante Commits zaehlen (Doku-/Notes-Commits invalidieren keine Binaries)
@@ -121,7 +121,7 @@ done
 ZIPPATH="$RELDIR/$ZIPNAME"
 rm -f "$ZIPPATH"
 zip -j -q "$ZIPPATH" \
-  "$RELDIR/pwdfilter.dll" "$RELDIR/ADpassSvc.exe" "$RELDIR/harness.exe" \
+  "$RELDIR/dastsPwdFilter.dll" "$RELDIR/ADpassSvc.exe" "$RELDIR/harness.exe" \
   README.md INSTALL.md DOKU.md LICENSE || FAIL "Zip-Erstellung fehlgeschlagen"
 echo
 echo "Zip erstellt: $ZIPPATH ($(stat -c '%s' "$ZIPPATH") Bytes)"

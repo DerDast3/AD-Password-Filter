@@ -33,7 +33,7 @@ is covered in **[INSTALL.md](INSTALL.md)**.
 ```
 LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 +---------------------------+    Named     +------------------------------------+
-| pwdfilter.dll             |    Pipe      |  Pipe server (multithreaded)       |
+| dastsPwdFilter.dll         |    Pipe      |  Pipe server (multithreaded)       |
 |  PasswordFilter() ------- | \\.\pipe\    |  -> LsaLookupNames2  (SID)         |
 |  on any error: TRUE       | madeByDast\  |  -> LDAP localhost   (DN, groups)  |
 |                           | ADpassSvc    |  -> rule evaluation  (Condition)   |
@@ -1047,15 +1047,15 @@ the failed predicate (e.g. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).
 
 **LSASS does not load the DLL after reboot:**
 
-1. `pwdfilter` exactly like that in `Notification Packages` (no path, no
+1. `dastsPwdFilter` exactly like that in `Notification Packages` (no path, no
    `.dll`, REG_MULTI_SZ, do not remove existing entries!). Typical DC
    entries besides ours: `rassfm`, `scecli`, `PwdFilt` (Microsoft's stock
    password filter) — never touch those. The entry name must be unique
-   among the DLLs in System32; a clash with a foreign `pwdfilter.dll`
-   would overwrite the file. A branded name (`madeByDastPwFilt.dll`)
-   avoids this if it ever matters.
+   among the DLLs in System32; a clash with a foreign DLL would overwrite
+   the file on copy. Our name `dastsPwdFilter` is deliberately branded to
+   stay unique.
 2. Architecture x64? File in `C:\Windows\System32`?
-3. Exports present? `dumpbin /EXPORTS pwdfilter.dll` or `harness dll …`
+3. Exports present? `dumpbin /EXPORTS dastsPwdFilter.dll` or `harness dll …`
 
 **Equal-weight rules:** warning event 0x80000105 — assign unique weights
 (32 bits of space).
