@@ -597,6 +597,210 @@ static void generate_stop_token(void)
     SecureZeroMemory(raw, sizeof(raw));
 }
 
+#define ADP_DISPLAY_NAME L"madeByDast AD Password Filter Service"
+#define ADP_DESCRIPTION L"madeByDast AD password filter (fail-open: if this service is down, the stock AD password complexity applies)"
+
+static SC_HANDLE svc_open_manager(DWORD access)
+{
+    SC_HANDLE h = OpenSCManagerW(NULL, NULL, access);
+
+    if (!h)
+        wprintf(L"ERROR: cannot open the service control manager (error %lu). Run elevated as Administrator.\n",
+                (unsigned long)GetLastError());
+    return h;
+}
+
+static void svc_set_description(SC_HANDLE hs)
+{
+    SERVICE_DESCRIPTIONW sd;
+
+    sd.lpDescription = (LPWSTR)ADP_DESCRIPTION;
+    ChangeServiceConfig2W(hs, SERVICE_CONFIG_DESCRIPTION, &sd);
+}
+
+static void svc_set_failure_actions(SC_HANDLE hs)
+{
+    SERVICE_FAILURE_ACTIONSW fa;
+    SC_ACTION actions[3];
+
+    fa.dwResetPeriod = 86400;
+    fa.lpRebootMsg = NULL;
+    fa.lpCommand = NULL;
+    fa.cActions = 3;
+    actions[0].Type = SC_ACTION_RESTART; actions[0].Delay = 5000;
+    actions[1].Type = SC_ACTION_RESTART; actions[1].Delay = 10000;
+    actions[2].Type = SC_ACTION_RESTART; actions[2].Delay = 30000;
+    fa.lpsaActions = actions;
+    ChangeServiceConfig2W(hs, SERVICE_CONFIG_FAILURE_ACTIONS, &fa);
+}
+
+static int svc_install(BOOL auto_start)
+{
+    SC_HANDLE hscm = svc_open_manager(SC_MANAGER_CREATE_SERVICE);
+    SC_HANDLE hs;
+    wchar_t path[MAX_PATH], quoted[MAX_PATH + 4];
+
+    if (!hscm)
+        return 1;
+    if (!GetModuleFileNameW(NULL, path, MAX_PATH)) {
+        wprintf(L"ERROR: GetModuleFileName failed (error %lu)\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    _snwprintf(quoted, MAX_PATH + 3, L"\"%s\"", path);
+    hs = CreateServiceW(hscm, ADP_SERVICE_NAME, ADP_DISPLAY_NAME, SERVICE_ALL_ACCESS,
+                        SERVICE_WIN32_OWN_PROCESS,
+                        auto_start ? SERVICE_AUTO_START : SERVICE_DEMAND_START,
+                        SERVICE_ERROR_NORMAL, quoted, NULL, NULL, NULL, NULL, NULL);
+    if (!hs) {
+        if (GetLastError() == ERROR_SERVICE_EXISTS)
+            wprintf(L"Service already installed (use START / AUTO / MANUAL to adjust).\n");
+        else
+            wprintf(L"CreateService failed (error %lu)\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    svc_set_description(hs);
+    svc_set_failure_actions(hs);
+    wprintf(L"Service installed (%s start, description and failure-restart actions set).\n",
+            auto_start ? L"automatic" : L"manual");
+    CloseServiceHandle(hs);
+    CloseServiceHandle(hscm);
+    return 0;
+}
+
+static int svc_start(void)
+{
+    SC_HANDLE hscm = svc_open_manager(SC_MANAGER_CONNECT);
+    SC_HANDLE hs;
+    SERVICE_STATUS st;
+    int i;
+
+    if (!hscm)
+        return 1;
+    hs = OpenServiceW(hscm, ADP_SERVICE_NAME, SERVICE_START | SERVICE_QUERY_STATUS);
+    if (!hs) {
+        wprintf(L"Service not installed (error %lu) - run: ADpassSvc.exe INSTALL\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    if (!StartServiceW(hs, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) {
+        wprintf(L"StartService failed (error %lu)\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hs);
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    for (i = 0; i < 50; i++) {
+        if (!QueryServiceStatus(hs, &st) || st.dwCurrentState != SERVICE_START_PENDING)
+            break;
+        Sleep(200);
+    }
+    if (QueryServiceStatus(hs, &st))
+        wprintf(L"Service state: %s\n", st.dwCurrentState == SERVICE_RUNNING ? L"RUNNING" : L"not RUNNING");
+    CloseServiceHandle(hs);
+    CloseServiceHandle(hscm);
+    return 0;
+}
+
+static int svc_stop(void)
+{
+    SC_HANDLE hscm = svc_open_manager(SC_MANAGER_CONNECT);
+    SC_HANDLE hs;
+    SERVICE_STATUS st;
+    int i;
+
+    if (!hscm)
+        return 1;
+    hs = OpenServiceW(hscm, ADP_SERVICE_NAME, SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (!hs) {
+        wprintf(L"Service not installed (error %lu)\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    if (!ControlService(hs, SERVICE_CONTROL_STOP, &st)) {
+        if (GetLastError() == ERROR_SERVICE_NOT_ACTIVE)
+            wprintf(L"Service is not running.\n");
+        else
+            wprintf(L"ControlService(STOP) failed (error %lu)\n", (unsigned long)GetLastError());
+    } else {
+        for (i = 0; i < 75; i++) {
+            if (!QueryServiceStatus(hs, &st) || st.dwCurrentState == SERVICE_STOPPED)
+                break;
+            Sleep(200);
+        }
+        wprintf(L"Service state: %s\n", st.dwCurrentState == SERVICE_STOPPED ? L"STOPPED" : L"stopping (still pending)");
+    }
+    CloseServiceHandle(hs);
+    CloseServiceHandle(hscm);
+    return 0;
+}
+
+static int svc_uninstall(void)
+{
+    SC_HANDLE hscm = svc_open_manager(SC_MANAGER_CONNECT);
+    SC_HANDLE hs;
+    SERVICE_STATUS st;
+    int i, rc = 0;
+
+    if (!hscm)
+        return 1;
+    hs = OpenServiceW(hscm, ADP_SERVICE_NAME, DELETE | SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (!hs) {
+        if (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
+            wprintf(L"Service is not installed.\n");
+            CloseServiceHandle(hscm);
+            return 0;
+        }
+        wprintf(L"OpenService failed (error %lu)\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    if (QueryServiceStatus(hs, &st) && st.dwCurrentState != SERVICE_STOPPED) {
+        if (ControlService(hs, SERVICE_CONTROL_STOP, &st)) {
+            for (i = 0; i < 75; i++) {
+                if (!QueryServiceStatus(hs, &st) || st.dwCurrentState == SERVICE_STOPPED)
+                    break;
+                Sleep(200);
+            }
+        }
+    }
+    if (DeleteService(hs))
+        wprintf(L"Service uninstalled.\n");
+    else {
+        wprintf(L"DeleteService failed (error %lu)\n", (unsigned long)GetLastError());
+        rc = 1;
+    }
+    CloseServiceHandle(hs);
+    CloseServiceHandle(hscm);
+    return rc;
+}
+
+static int svc_set_start_type(DWORD type, const wchar_t *label)
+{
+    SC_HANDLE hscm = svc_open_manager(SC_MANAGER_CONNECT);
+    SC_HANDLE hs;
+    int rc = 0;
+
+    if (!hscm)
+        return 1;
+    hs = OpenServiceW(hscm, ADP_SERVICE_NAME, SERVICE_CHANGE_CONFIG);
+    if (!hs) {
+        wprintf(L"Service not installed (error %lu)\n", (unsigned long)GetLastError());
+        CloseServiceHandle(hscm);
+        return 1;
+    }
+    if (ChangeServiceConfigW(hs, SERVICE_NO_CHANGE, type, SERVICE_NO_CHANGE,
+                             NULL, NULL, NULL, NULL, NULL, NULL, NULL))
+        wprintf(L"Start type set to %s.\n", label);
+    else {
+        wprintf(L"ChangeServiceConfig failed (error %lu)\n", (unsigned long)GetLastError());
+        rc = 1;
+    }
+    CloseServiceHandle(hs);
+    CloseServiceHandle(hscm);
+    return rc;
+}
+
 static int kg_resolve_alias_wrapper(void *user, const char *alias, adp_sid *out)
 {
     (void)user;
@@ -756,15 +960,59 @@ int wmain(int argc, wchar_t **argv)
     SERVICE_TABLE_ENTRYW table[2];
 
     if (argc > 1) {
-        if (wcscmp(argv[1], L"--console") == 0 || _wcsicmp(argv[1], L"RUN") == 0)
-            return console_run();
-        if (_wcsicmp(argv[1], L"--help") == 0 || wcscmp(argv[1], L"/?") == 0) {
-            wprintf(L"madeByDast ADpassSvc\n");
-            wprintf(L"  ADpassSvc.exe            run as a service (started via SCM, e.g. sc start ADpassSvc)\n");
-            wprintf(L"  ADpassSvc.exe RUN        run interactively on this console (Ctrl+C stops)\n");
-            wprintf(L"  ADpassSvc.exe --help     this help\n");
-            return 0;
+        int i, rc = 0, handled = 0;
+
+        for (i = 1; i < argc; i++) {
+            if (wcscmp(argv[i], L"--console") == 0 || _wcsicmp(argv[i], L"RUN") == 0)
+                return console_run();
+            if (_wcsicmp(argv[i], L"--help") == 0 || wcscmp(argv[i], L"/?") == 0) {
+                wprintf(L"madeByDast ADpassSvc\n");
+                wprintf(L"  ADpassSvc.exe              run as a service (via the service control manager)\n");
+                wprintf(L"  ADpassSvc.exe RUN          run interactively on this console (Ctrl+C stops)\n");
+                wprintf(L"  ADpassSvc.exe INSTALL      create the service (automatic start, description, failure restart)\n");
+                wprintf(L"  ADpassSvc.exe UNINSTALL    stop (if running) and delete the service\n");
+                wprintf(L"  ADpassSvc.exe START        start the service\n");
+                wprintf(L"  ADpassSvc.exe STOP         stop the service\n");
+                wprintf(L"  ADpassSvc.exe AUTO         set the start type to automatic\n");
+                wprintf(L"  ADpassSvc.exe MANUAL       set the start type to manual\n");
+                wprintf(L"  ADpassSvc.exe --help       this help\n");
+                return 0;
+            }
+            if (_wcsicmp(argv[i], L"INSTALL") == 0) {
+                rc |= svc_install(TRUE);
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"UNINSTALL") == 0) {
+                rc |= svc_uninstall();
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"START") == 0) {
+                rc |= svc_start();
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"STOP") == 0) {
+                rc |= svc_stop();
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"AUTO") == 0) {
+                rc |= svc_set_start_type(SERVICE_AUTO_START, L"automatic");
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"MANUAL") == 0) {
+                rc |= svc_set_start_type(SERVICE_DEMAND_START, L"manual");
+                handled = 1;
+                continue;
+            }
+            wprintf(L"Unknown argument: %s (see ADpassSvc.exe --help)\n", argv[i]);
+            return 1;
         }
+        if (handled)
+            return rc;
     }
 
     memset(table, 0, sizeof(table));
@@ -773,7 +1021,7 @@ int wmain(int argc, wchar_t **argv)
     if (!StartServiceCtrlDispatcherW(table)) {
         if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) {
             wprintf(L"Not started by the service control manager.\n");
-            wprintf(L"Run as a service (sc start ADpassSvc) or interactively with: ADpassSvc.exe RUN\n");
+            wprintf(L"Run as a service (ADpassSvc.exe INSTALL START) or interactively with: ADpassSvc.exe RUN\n");
             return 1;
         }
         return 1;

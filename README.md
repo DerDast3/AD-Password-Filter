@@ -65,6 +65,9 @@ build_vs2022.bat        &rem Windows: auto-locates VS2022 (x64), MSVC + /MT
 make all                &rem Linux cross build (mingw-w64 x86_64)
 ```
 
+The service manages itself: `ADpassSvc.exe INSTALL START` (elevated)
+creates and starts it with automatic start, description and failure-restart
+actions — no `sc` needed. `STOP`, `UNINSTALL`, `AUTO`, `MANUAL` likewise.
 Quick interactive test without installing anything (on Windows):
 `ADpassSvc.exe RUN` runs the service on the console.
 

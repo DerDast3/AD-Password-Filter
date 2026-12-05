@@ -51,11 +51,21 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 
 1. copy `pwdfilter.dll` to `C:\Windows\System32\` (x64).
 2. copy `ADpassSvc.exe` e.g. to `C:\Program Files\madeByDast\ADpass\`.
-3. create and start the service:
+3. install and start the service (elevated):
 
-       sc create ADpassSvc binPath= "C:\Program Files\madeByDast\ADpass\ADpassSvc.exe" start= auto DisplayName= "madeByDast AD Password Filter Service"
-       sc description ADpassSvc "Validates passwords against madeByDast rules (fail-open)"
-       sc start ADpassSvc
+       ADpassSvc.exe INSTALL START
+
+   `INSTALL` creates the service with the binary's own path, automatic
+   start, display name, description and failure-restart actions
+   (5s/10s/30s). Further service management — all without `sc`:
+
+       ADpassSvc.exe START | STOP | UNINSTALL
+       ADpassSvc.exe AUTO   (start type automatic)
+       ADpassSvc.exe MANUAL (start type manual)
+
+   Quick test without installing: `ADpassSvc.exe RUN` (see below).
+   (`sc create ADpassSvc ...` remains possible as an alternative — the
+   binary path must then point to the EXE.)
 
 4. register the DLL (REG_MULTI_SZ, name **without** path/extension):
 
