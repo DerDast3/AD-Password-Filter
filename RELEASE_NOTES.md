@@ -1,31 +1,31 @@
 # ADpass v0.9.0-beta
 
-Erstes öffentliches Test-Release des madeByDast AD-Passwortfilters.
+First public test release of the madeByDast AD password filter.
 
-- LSASS-Password-Filter-DLL (`pwdfilter.dll`) mit Fail-open: ist der lokale
-  Dienst nicht erreichbar, greift die Standard-AD-Komplexität weiter.
-- `ADpassSvc.exe`: multithreaded Pipe-Server, Regelauswertung (Condition-DSL,
-  gewichtete Regeln, Policy-Makros, NotLike-Mustergruppen), GUID→DN-Cache,
-  Event-Logging (Anwendungsprotokoll, Quelle „ADpassSvc").
-- Server-Identitätsprüfung in der DLL (Pipe-Server muss `ADpassSvc.exe` sein)
-  und Anti-Squatting (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
-- Alle drei Dateien enthalten eine Versions-Resource (0.9.0-beta, x64, /MT,
-  statische CRT — keine VC-Redistributable nötig).
-- Alle drei Binaries (x64) sind **Authenticode-signiert**.
+- LSASS password filter DLL (`pwdfilter.dll`) with fail-open: if the local
+  service is unreachable, the stock AD password complexity applies.
+- `ADpassSvc.exe`: multithreaded pipe server, rule evaluation (condition
+  DSL, weighted rules, policy macros, NotLike pattern groups), GUID→DN
+  cache, event logging (Application log, source "ADpassSvc").
+- Server identity check in the DLL (pipe server must be `ADpassSvc.exe`)
+  and anti-squatting (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
+- All three files carry a version resource (0.9.0-beta, x64, /MT, static
+  CRT — no VC redistributable required).
+- All three binaries (x64) are **Authenticode-signed**.
 
-## Hinweise
+## Notes
 
-- **Beta**: vor Produktiveinsatz auf einem Test-DC prüfen
-  (LSASS-Mock: `harness.exe dll …`, siehe INSTALL.md).
-- Deployment: **INSTALL.md** · Regel-Referenz mit 14 Beispielen: **DOKU.md**
-- Auf **jedem beschreibbaren DC** ausrollen; DLL-Registrierung
-  (`Notification Packages`) erfordert einen Neustart des DC.
+- **Beta**: validate on a test DC before production use
+  (LSASS mock: `harness.exe dll …`, see INSTALL.md).
+- Deployment: **INSTALL.md** · rule reference with 14 examples: **DOKU.md**
+- Roll out to **every writable DC**; DLL registration
+  (`Notification Packages`) requires a DC reboot.
 
-## Integrität
+## Integrity
 
-Alle Binaries sind Authenticode-signiert; die FileVersion trägt den
-Signier-Zähler (3. Stelle) und das Signierdatum als Tage seit 1.1.1900
-(4. Stelle).
+All binaries are Authenticode-signed; the FileVersion carries the signing
+counter (3rd field) and the signing date as days since 1900-01-01
+(4th field).
 
-| Datei | SHA256 | Version |
+| File | SHA256 | Version |
 |---|---|---|

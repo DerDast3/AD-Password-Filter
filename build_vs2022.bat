@@ -6,8 +6,8 @@ if not exist build mkdir build
 where cl >nul 2>nul
 if not errorlevel 1 goto :havecl
 
-rem VS2022 erzwingen: interne Versionsnummer 17.x (Bereich [17.0,18.0))
-rem Aenderbar, z. B. set "VSWHERE_VERSION=[17.0,18.0)" vor dem Aufruf.
+rem Pin VS2022: internal version 17.x (range [17.0,18.0)).
+rem Overridable, e.g. set "VSWHERE_VERSION=[17.0,18.0)" before calling.
 if not defined VSWHERE_VERSION set "VSWHERE_VERSION=[17.0,18.0)"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto :novs
@@ -16,18 +16,17 @@ set "VSPATH="
 for /f "usebackq delims=" %%i in ("%TEMP%\adpass_vswhere.txt") do set "VSPATH=%%i"
 del "%TEMP%\adpass_vswhere.txt" 2>nul
 if not defined VSPATH goto :novs
-echo Verwendete VS-Installation: %VSPATH%
+echo Using VS installation: %VSPATH%
 if not exist "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" goto :novs
 call "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" x64
 if errorlevel 1 goto :novs
 goto :havecl
 
 :novs
-echo Visual Studio 2022 (C++-Tools, interne Version 17.x) nicht gefunden.
-echo Installiert: 15, 17, 22, 26 - dieses Skript nimmt bewusst nur VS2022.
-echo Entweder "x64 Native Tools Command Prompt for VS 2022" oeffnen und
-echo dieses Skript dort starten, oder VS2022 mit Workload
-echo "Desktopentwicklung mit C++" installieren.
+echo Visual Studio 2022 C++ tools (internal version 17.x) not found.
+echo Install VS2022 with the "Desktop development with C++" workload,
+echo or open the "x64 Native Tools Command Prompt for VS 2022" and run
+echo this script from there.
 exit /b 1
 
 :havecl
@@ -63,9 +62,9 @@ if errorlevel 1 exit /b 1
 echo.
 dumpbin /EXPORTS build\pwdfilter.dll | findstr /i "PasswordFilter InitializeChangeNotify" >nul
 if errorlevel 1 (
-  echo WARNUNG: pwdfilter.dll exportiert nicht InitializeChangeNotify/PasswordFilter!
+  echo WARNING: pwdfilter.dll does not export InitializeChangeNotify/PasswordFilter!
   exit /b 1
 )
-echo Fertig:
+echo Done:
 echo   build\pwdfilter.dll  build\ADpassSvc.exe  build\harness.exe
 exit /b 0

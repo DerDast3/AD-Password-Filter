@@ -1,192 +1,180 @@
-# madeByDast ADpass — Installation & Betrieb
+# madeByDast ADpass — Installation & Operation
 
-Password-Filter für Active Directory: eine kleine LSASS-DLL (`pwdfilter.dll`)
-prüft Passwörter nicht selbst, sondern fragt per Named Pipe den lokalen Dienst
-`ADpassSvc.exe` auf demselben Domain Controller. Läuft der Dienst nicht (oder
-antwortet nicht), gilt **ausschließlich die Standard-AD-Komplexität** (Fail-open).
-Das Klartext-Passwort verlässt den DC nie.
+A password filter for Active Directory: a small LSASS DLL (`pwdfilter.dll`)
+does not check passwords itself — it asks a local service (`ADpassSvc.exe`)
+on the same Domain Controller via a named pipe. If the service is not
+running (or does not answer), **only the stock AD password complexity**
+applies (fail-open). Plaintext passwords never leave the DC.
 
-**Wie Regeln, Policies, Patterns und die DSL funktionieren — inkl. 14
-fertigen Szenarien im regedit-Format — steht in [DOKU.md](DOKU.md).**
+**How rules, policies, patterns and the DSL work — including 14 ready-made
+scenarios in regedit format — is covered in [DOKU.md](DOKU.md).**
 
-## Komponenten
+## Components
 
-| Datei | Zweck |
+| File | Purpose |
 |---|---|
-| `build/pwdfilter.dll` | LSASS-Password-Filter (nur Pipe-Client, fail-open) |
-| `build/ADpassSvc.exe` | Dienst: Pipe-Server, AD-Abfrage, Regel-Evaluator |
-| `build/harness.exe` | Testwerkzeug (Windows): `selftest`, `regex`, `rule`, `eval`, `validate`, `stop` |
-| `build/harness_host` | Testwerkzeug (Linux, nativ): `selftest`, `regex`, `rule`, `eval` |
+| `build/pwdfilter.dll` | LSASS password filter (pipe client only, fail-open) |
+| `build/ADpassSvc.exe` | service: pipe server, AD queries, rule evaluator |
+| `build/harness.exe` | test tool (Windows): `selftest`, `regex`, `rule`, `eval`, `validate`, `dll`, `stop`, `mockserver` |
+| `build/harness_host` | test tool (Linux, native): `selftest`, `regex`, `rule`, `eval` |
 
-Bau unter Linux (mingw-w64 cross): `make all` (Artefakte in `build/`),
-`make test` (natives Selftest unter Linux).
+Build on Linux (mingw-w64 cross): `make all` (artifacts in `build/`),
+`make test` (native selftest under Linux).
 
-## Bau unter Windows mit VS2022 x64
+## Building on Windows with VS2022 x64
 
-Kein Projekt noetig — ein Batch genuegt: `build_vs2022.bat`.
+No project needed — a single batch file: `build_vs2022.bat`.
 
-Voraussetzung: VS2022 mit Workload "Desktopentwicklung mit C++"
-(MSVC + Windows SDK). Entweder
+Prerequisite: VS2022 with the "Desktop development with C++" workload
+(MSVC + Windows SDK). Either
 
-- "x64 Native Tools Command Prompt for VS 2022" oeffnen und
-  `build_vs2022.bat` starten, oder
-- das Batch direkt starten (sucht VS selbst via vswhere und ruft
-  `vcvarsall.bat x64` auf).
+- open the "x64 Native Tools Command Prompt for VS 2022" and run
+  `build_vs2022.bat`, or
+- run the batch directly (it locates VS itself via vswhere and calls
+  `vcvarsall.bat x64`).
 
-Das Skript baut mit `cl.exe` (kein mingw beteiligt):
+The script builds with `cl.exe` (no mingw involved):
 
-- `/MT` statische CRT -> **keine** VC-Redistributable noetig (DLL haengt
-  danach nur an KERNEL32/ADVAPI32)
+- `/MT` static CRT → **no** VC redistributable required (the DLL then only
+  depends on KERNEL32/ADVAPI32)
 - `/GS`, `/O2`, `/std:c11`
-- Message-Table mit `mc.exe` + `rc.exe` (statt windmc/windres)
-- DLL-Exporte ueber `pwdfilter\pwdfilter.def` (/DEF:)
+- message table via `mc.exe` + `rc.exe` (instead of windmc/windres)
+- DLL exports via `pwdfilter\pwdfilter.def` (/DEF:)
 
-Ergebnis in `build\`: `pwdfilter.dll`, `ADpassSvc.exe`, `harness.exe`
-+zuletzt automatisch `harness.exe selftest` als Smoke-Test.
+Result in `build\`: `pwdfilter.dll`, `ADpassSvc.exe`, `harness.exe`
++ `harness.exe selftest` runs automatically as a smoke test.
 
-## Auslieferung auf jeden beschreibbaren DC
+The resources (`mc`/`rc`) are built in step [1/5] **before** the first link
+step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 
-1. `pwdfilter.dll` nach `C:\Windows\System32\` kopieren (x64).
-2. `ADpassSvc.exe` z. B. nach `C:\Program Files\madeByDast\ADpass\` kopieren.
-3. Dienst anlegen und starten:
+## Rollout to every writable DC
+
+1. copy `pwdfilter.dll` to `C:\Windows\System32\` (x64).
+2. copy `ADpassSvc.exe` e.g. to `C:\Program Files\madeByDast\ADpass\`.
+3. create and start the service:
 
        sc create ADpassSvc binPath= "C:\Program Files\madeByDast\ADpass\ADpassSvc.exe" start= auto DisplayName= "madeByDast AD Password Filter Service"
-       sc description ADpassSvc "Validiert Passwoerter nach madeByDast-Regeln (Fail-open)"
+       sc description ADpassSvc "Validates passwords against madeByDast rules (fail-open)"
        sc start ADpassSvc
 
-4. DLL registrieren (REG_MULTI_SZ, Name **ohne** Pfad/Endung):
+4. register the DLL (REG_MULTI_SZ, name **without** path/extension):
 
        HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages
-           ... vorhandene Einträge lassen, "pwdfilter" ergänzen
+           keep existing entries, append "pwdfilter"
 
-5. **DC neu starten** (LSASS lädt Filter nur beim Start).
+5. **reboot the DC** (LSASS loads filters only at startup).
 
-Schritte 1–5 auf **jedem beschreibbaren DC** wiederholen. Die Registry-Regeln
-werden nicht repliziert — either per GPO-Registry-Preferences oder Skript ausrollen.
+Repeat steps 1–5 on **every writable DC**. The registry rules are not
+replicated — roll them out via GPO registry preferences or a script.
 
-## Konfiguration
+## Configuration
 
-    HKLM\SOFTWARE\madeByDast\ADpassSvc
-      MaxClients        REG_DWORD  max. parallele Pipe-Clients (Standard 32)
-      ConnectTimeoutMs  REG_DWORD  Wartezeit auf Pipe-Instanz (Standard 1000)
-      IoTimeoutMs       REG_DWORD  Lese-/Schreib-Timeout (Standard 2000)
-      CacheRefreshSec   REG_DWORD  GUID->DN-Auffrischintervall (Standard 900)
-      Rules\<nn>\       Condition  REG_SZ  Bedingung (DSL, s. u.)
-                       Weight     REG_DWORD  32 bit; hoechstes Gewicht gewinnt
-                       Policy     REG_SZ  optional: Makro-Set unter Policies\
-      Policies\<name>\  MinLength, RequireUpper, RequireLower, RequireDigit,
-                        RequireSpecial, ForbidAccountName, ForbidFullName
-                        (werden beim Laden als AND-Terme in die Condition kompiliert)
-      Cache\            GUID->DN-Cache (schreibt der Dienst selbst)
+```
+HKLM\SOFTWARE\madeByDast\ADpassSvc
+  MaxClients        REG_DWORD  max. concurrent pipe clients (default 32)
+  ConnectTimeoutMs  REG_DWORD  wait for a pipe instance (default 1000)
+  IoTimeoutMs       REG_DWORD  read/write timeout (default 2000)
+  CacheRefreshSec   REG_DWORD  GUID->DN cache refresh interval (default 900)
+  Rules\<nn>\       Condition  REG_SZ  condition (DSL, see DOKU.md)
+                    Weight     REG_DWORD  32 bit; highest weight wins
+                    Policy     REG_SZ  optional: macro set under Policies\
+  Policies\<name>\  MinLength, RequireUpper, RequireLower, RequireDigit,
+                    RequireSpecial, ForbidAccountName, ForbidFullName
+                    (compiled into the condition as AND terms at load time)
+  Cache\            GUID->DN cache (maintained by the service itself)
+```
 
-Verbotene Passwort-Muster (fuer `NotLike`), case-insensitive:
+Banned password patterns (for `NotLike`), case-insensitive:
 
-    HKLM\SOFTWARE\madeByDast\patterns\<gruppenname>\<frei waehlbarer Name> = REG_SZ "<regex>"
-    z. B.  HKLM\...\patterns\common\kbd-row  = "qwertz"
-           HKLM\...\patterns\common\digits   = "123"
+```
+HKLM\SOFTWARE\madeByDast\patterns\<group-name>\<freely chosen name> = REG_SZ "<regex>"
+e.g.  HKLM\...\patterns\common\kbd-row  = "qwertz"
+      HKLM\...\patterns\common\digits   = "123"
+```
 
-## Condition-DSL
-
-    expr   := and (OR and)*          and := unary (AND unary)*
-    unary  := NOT unary | '(' expr ')' | FUNC '(' ARG ')'
-
-    Account : IsMemberOf("<objectSID>")   Gruppe in tokenGroups (nested + primaer)
-              IsLocatedIn("<objectGUID>") direktes Elter-OU == OU(GUID)
-              IsLocatedBelow("<objectGUID>") DN endet auf OU(GUID) (inkl. gleich)
-    Passwort: PwdMatch("<regex>")   PwdNotMatch("<regex>")   PwdMinLen(<n>)
-              NotLike("<muster-gruppe>")   NameNotIn("account"|"fullname")
-
-Auswertung: Regeln, deren **Account-Teil** passt, konkurrieren um das hoechste
-`Weight`; die Gewinner-Regel wird **komplett** (inkl. Passwort-Teil) ausgewertet.
-TRUE = accept, FALSE = reject (Event im Application-Log, Quelle `ADpassSvc`,
-ohne Passwortinhalt). Keine passende Regel = accept (Default-AD). Parsefehler =
-Regel uebersprungen + Warn-Event.
-
-Regex-Syntax (eigene Engine, Unicode auf Codepoint-Ebene):
-Literale, `.`, `[...]`/`[^...]`, Bereiche `a-z`, `^ $`, `* + ?`, `{m}`/`{m,n}`/`{m,}`,
-`|`, `()`, Escapes `\d \D \w \W \s \S \n \r \t \xHH \uHHHH`,case-insensitive nur
-fuer `NotLike`. Kein Backreference. Muster-Strings in der DSL stehen in `"..."`,
-Anfuehrungszeichen darin als `\"`.
-
-Beispiel:
-
-    Rules\01\  Condition = "(IsLocatedBelow(\"{guid-ou-vertrieb}\") AND PwdMinLen(12) AND NotLike(\"common\")) OR
-                           (IsMemberOf(\"S-1-5-21-...-512\") AND PwdMinLen(20))"
-               Weight    = 10
-               Policy    = "standard"
-
-## Testen ohne DC
+## Testing without a DC
 
     harness.exe rule "(IsMemberOf(\"S-1-5-32-544\") AND PwdMinLen(8))"
-    harness.exe eval "IsMemberOf(\"S-1-5-32-544\") AND PwdMinLen(8)" --groups S-1-5-32-544 --pwd kurz
+    harness.exe eval "IsMemberOf(\"S-1-5-32-544\") AND PwdMinLen(8)" --groups S-1-5-32-544 --pwd short
     harness.exe regex "[A-Z]{2,3}" aBCd
     harness.exe selftest
 
-Auf dem DC (Dienst laeuft): `harness.exe validate <user> <fullname> <pwd> [set|change]`.
+On the DC (service running): `harness.exe validate <user> <fullname> <pwd> [set|change]`.
 
-## LSASS-Mock: pwdfilter.dll testen, OHNE Notification Packages zu setzen
+## LSASS mock: test pwdfilter.dll WITHOUT Notification Packages
 
-`harness.exe dll` laedt die echte DLL wie LSASS (LoadLibrary + direkter Aufruf
-von `InitializeChangeNotify` und `PasswordFilter`). Der DC bleibt unberuehrt —
-solange `pwdfilter` **nicht** unter `Notification Packages` steht und kein
-Reboot erfolgte, ist LSASS nicht involviert.
+`harness.exe dll` loads the real DLL the way LSASS would (LoadLibrary +
+direct calls to `InitializeChangeNotify` and `PasswordFilter`). The DC
+stays untouched — as long as `pwdfilter` is **not** listed under
+`Notification Packages` and no reboot happened, LSASS is not involved.
 
-    harness.exe dll <account> <fullname> <password> [set|change] [--dll <pfad>]
+    harness.exe dll <account> <fullname> <password> [set|change] [--dll <path>]
 
-- ohne `--dll` wird `pwdfilter.dll` geladen (Suchreihenfolge: Programmverzeichnis,
-  `C:\Windows\System32\`, aktuelles Verzeichnis)
-- Ausgabe: `InitializeChangeNotify -> TRUE/FALSE` und
+- without `--dll` the DLL is loaded via the search order (application
+  directory, `C:\Windows\System32\`, current directory)
+- output: `InitializeChangeNotify -> TRUE/FALSE` and
   `PasswordFilter(set=..., account=...) -> TRUE (accept) / FALSE (reject)`
 
-Vorgehen auf dem DC:
+Procedure on the DC:
 
-1. `ADpassSvc.exe` installieren/starten (s. o.), `pwdfilter.dll` noch NICHT registrieren
-2. elevated (Administrator-)Shell: `harness.exe dll jdoe "John Doe" "Testpasswort1!"`
-3. Erwartung: `InitializeChangeNotify -> TRUE` und das Urteil der Regeln
-   (accept/reject laut Rules\ in der Registry); Passwoerter landen wie bei
-   echten Aenderungen im Event-Log (bei reject)
-4. Dienst stoppen und Schritt 2 wiederholen: `PasswordFilter -> TRUE`
-   (Fail-open, Standard-AD gilt) — genau dieses Verhalten pruefen!
-5. Erst wenn alles passt: `pwdfilter` in `Notification Packages` + Reboot
+1. install/start `ADpassSvc.exe` (see above), do **not** register
+   `pwdfilter.dll` yet
+2. elevated (Administrator) shell: `harness.exe dll jdoe "John Doe" "Testpasswort1!"`
+3. expectation: `InitializeChangeNotify -> TRUE` and the verdict of your
+   rules (accept/reject per `Rules\` in the registry); rejects appear in
+   the event log like real password changes
+4. stop the service and repeat step 2: `PasswordFilter -> TRUE`
+   (fail-open, stock AD applies) — verify exactly this behavior!
+5. only when everything fits: add `pwdfilter` to `Notification Packages`
+   + reboot
 
-Hinweis: die Pipe-DACL erlaubt nur SYSTEM und Administratoren — den Mock daher
-aus einer elevated Shell starten, sonst schlaegt der Pipe-Connect fehl und die
-DLL fail-opened (TRUE), was ein falsch-positives Testbild gaebe.
+Note: the pipe DACL allows only SYSTEM and Administrators — start the mock
+from an elevated shell, otherwise the pipe connect fails and the DLL fails
+open (TRUE), which would paint a misleading all-green test picture.
 
-Dienst sauber stoppen: `sc stop ADpassSvc` — der Ctrl-Handler sendet intern den
-beim Start erzeugten Zufalls-Stop-Token durch die eigene Pipe (Fallback: direktes
-Flag). Der Token liegt nur im RAM; ein manueller Stopp ueber die Pipe ist nicht
-vorgesehen.
+Pipe-squatting defense test without a DC: `harness.exe mockserver` creates
+an impostor pipe with the same name; a following `harness.exe dll …` must
+send nothing (the DLL checks the server process identity).
 
-## Versionen und Releases
+## Stopping the service cleanly
 
-Die Version steht an genau einer Stelle: **`common/version.h`** (Major/Minor/
-Patch, Prerelease-Marker, Versions-String). Beim Build wird sie automatisch
-als Versions-Resource in alle drei Artefakte kompiliert — sichtbar unter
-Dateieigenschaften → Details bzw. `(Get-Item .\pwdfilter.dll).VersionInfo`.
+`sc stop ADpassSvc` — the control handler internally sends the random stop
+token generated at startup through the service's own pipe (fallback: sets
+the flags directly). The token lives in RAM only; a manual stop via the
+pipe is not intended.
 
-Release-Ablauf:
+## Versions and releases
 
-1. `common/version.h` bumpen (z. B. `0.9.0-beta` → `1.0.0`, dabei
-   `ADP_VERSION_IS_PRERELEASE` auf `0` und `ADP_VERSION_PRERELEASE` auf `""`)
-2. `build_vs2022.bat` → die 3 Dateien aus `build\` in den `Release\`-Ordner kopieren
-3. `RELEASE_NOTES.md` anpassen (Text vor der Hash-Tabelle)
-4. `./make_release.sh` (Linux/bash; Optionen: `--dry-run`, `--draft`, `--force`)
+The version lives in exactly one place: **`common/version.h`** (major/minor/
+patch, prerelease marker, version string). At build time it is compiled
+automatically as a version resource into all three artifacts — visible in
+file properties → details, or via `(Get-Item .\pwdfilter.dll).VersionInfo`.
 
-Das Skript prüft selbst: Vollständigkeit der drei Dateien, PE-x64-Format,
-eingebettete Versions-Resource (erkennt vergessene Rebuilds), Neuzustand
-gegenüber dem letzten Commit — und legt Tag, Release und Assets auf GitHub an.
-Das Zip `adpass-<version>-win64.zip` enthält Binaries + alle Markdown-Dokus.
+Release flow:
 
-**Achtung bei DLL-Updates:** Eine neue DLL-Version muss auf **jedem
-beschreibbaren DC** neu ausgerollt und der DC **neu gestartet** werden —
-LSASS lädt Password-Filter nur beim Systemstart.
+1. bump `common/version.h` (e.g. `0.9.0-beta` → `1.0.0`, setting
+   `ADP_VERSION_IS_PRERELEASE` to `0` and `ADP_VERSION_PRERELEASE` to `""`)
+2. `build_vs2022.bat` → copy the 3 files from `build\` into the `Release\` folder
+3. adapt `RELEASE_NOTES.md` (text before the hash table)
+4. `./make_release.sh` (Linux/bash; options: `--dry-run`, `--draft`, `--force`)
 
-## Bekannte Einschränkungen
+The script checks by itself: completeness of the three files, PE-x64
+format, embedded version resource (detects forgotten rebuilds), freshness
+relative to the last build-relevant commit, and signing plausibility
+(Authenticode FileVersion: counter in field 3, signing date as days since
+1900-01-01 in field 4) — then creates tag, release and assets on GitHub.
+The zip `adpass-<version>-win64.zip` contains the binaries + all markdown
+docs.
 
-- Brandneue Konten koennen beim ersten Setzen kurzzeitig nur ihre Default-Gruppen zeigen.
-- Cross-Domain-Migration (ADMT) erzeugt neue objectSID/objectGUID -> Regeln pruefen.
-- Dienst-Ausfall = Default-AD-Komplexität (gewollt, Fail-open).
-- OU-/Gruppennamen sind im Cache nur technische Pfade; Regeln verwenden SID/GUID,
-  damit Umbenennen/Verschieben unschaedlich bleibt (innerhalb der Domäne).
-- Regeln muessen auf jedem DC gepflegt werden (keine Replikation der hive).
+**Caution with DLL updates:** a new DLL version must be rolled out to
+**every writable DC** and the DC **rebooted** — LSASS loads password
+filters only at system start.
+
+## Known limitations
+
+- Brand-new accounts may briefly show only their default groups on the
+  first password set.
+- Cross-domain (ADMT) migration invalidates SID/GUID-based rules.
+- Service outage = stock AD complexity (by design, fail-open).
+- The registry is not replicated: Rules/Policies/Patterns must be
+  maintained on every writable DC (GPO registry preferences recommended).

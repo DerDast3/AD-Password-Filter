@@ -1,95 +1,93 @@
-# madeByDast ADpass — Konfigurations- und Regel-Referenz
+# madeByDast ADpass — Configuration and Rule Reference
 
-Diese Doku beschreibt, wie `ADpassSvc` konfiguriert wird: Registry-Schema, die
-Auswertungslogik (als Formeln mit Beispielen), die Bedingungssprache (DSL),
-die integrierte Regex-Engine und **14 praktische Szenarien** als
-regedit-Export-Blöcke — von der einfachen OU-Regel bis zum kompletten
-Unternehmens-Regelwerk.
+This document describes how to configure `ADpassSvc`: registry schema, the
+evaluation logic (as formulas with worked examples), the condition language
+(DSL), the built-in regex engine, and **14 practical scenarios** as regedit
+export blocks — from a simple OU rule to a complete corporate rule set.
 
-Die Installation (Build, Auslieferung auf die DCs, LSASS-Registrierung,
-LSASS-Mock-Test) steht in **[INSTALL.md](INSTALL.md)**.
-
----
-
-## Inhalt
-
-1. [Architektur in einem Bild](#1-architektur-in-einem-bild)
-2. [Registry-Schema](#2-registry-schema)
-3. [Auswertung als Formeln](#3-auswertung-als-formeln)
-4. [DSL-Referenz (Condition)](#4-dsl-referenz-condition)
-5. [Regex-Referenz](#5-regex-referenz)
-6. [Szenarien S1–S14](#6-szenarien)
-7. [Sicherheit der Pipe-Verbindung](#7-sicherheit-der-pipe-verbindung)
-8. [Anhang A: objectSID / objectGUID ermitteln](#anhang-a-objectsid--objectguid-ermitteln)
-9. [Anhang B: harness-Cheatsheet](#anhang-b-harness-cheatsheet)
-10. [Anhang C: Event-Log-Referenz](#anhang-c-event-log-referenz)
-11. [Anhang D: Troubleshooting](#anhang-d-troubleshooting)
-12. [Anhang E: Sicherheitsmodell und Grenzen](#anhang-e-sicherheitsmodell-und-grenzen)
-13. [Anhang F: Verschlüsselung — betrachtet und verworfen](#anhang-f-verschlüsselung--betrachtet-und-verworfen)
+Installation (build, rollout to the DCs, LSASS registration, LSASS mock test)
+is covered in **[INSTALL.md](INSTALL.md)**.
 
 ---
 
-## 1. Architektur in einem Bild
+## Contents
+
+1. [Architecture in one picture](#1-architecture-in-one-picture)
+2. [Registry schema](#2-registry-schema)
+3. [Evaluation as formulas](#3-evaluation-as-formulas)
+4. [DSL reference (Condition)](#4-dsl-reference-condition)
+5. [Regex reference](#5-regex-reference)
+6. [Scenarios S1–S14](#6-scenarios)
+7. [Security of the pipe connection](#7-security-of-the-pipe-connection)
+8. [Appendix A: obtaining objectSID / objectGUID](#appendix-a-obtaining-objectsid--objectguid)
+9. [Appendix B: harness cheat sheet](#appendix-b-harness-cheat-sheet)
+10. [Appendix C: event log reference](#appendix-c-event-log-reference)
+11. [Appendix D: troubleshooting](#appendix-d-troubleshooting)
+12. [Appendix E: security model and limitations](#appendix-e-security-model-and-limitations)
+13. [Appendix F: encryption — considered and rejected](#appendix-f-encryption--considered-and-rejected)
+
+---
+
+## 1. Architecture in one picture
 
 ```
-LSASS (jeder beschreibbare DC)              ADpassSvc.exe (derselbe DC, LocalSystem)
-+---------------------------+    Named Pipe    +------------------------------------+
-| pwdfilter.dll             | \\.\pipe\        |  Pipe-Server (multithreaded)       |
-|  PasswordFilter() ------- | madeByDast\      |  -> LsaLookupNames2  (SID)         |
-|  bei jedem Fehler: TRUE   | ADpassSvc        |  -> LDAP localhost   (DN,groups)   |
-|                           | <--------------- |  -> Regelauswertung  (Condition)   |
-+---------------------------+  ACCEPT/REJECT   |  -> Verdict (accept/reject/busy)   |
-                                             +------------------------------------+
-        Klartext-Passwoerter verlassen die Maschine nicht.
+LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
++---------------------------+    Named     +------------------------------------+
+| pwdfilter.dll             |    Pipe      |  Pipe server (multithreaded)       |
+|  PasswordFilter() ------- | \\.\pipe\    |  -> LsaLookupNames2  (SID)         |
+|  on any error: TRUE       | madeByDast\  |  -> LDAP localhost   (DN, groups)  |
+|                           | ADpassSvc    |  -> rule evaluation  (Condition)   |
++---------------------------+ <----------- |  -> verdict (accept/reject/busy)   |
+        plaintext passwords never leave the machine
 ```
 
-- Die DLL ist absichtlich „dumm“: Sie verpackt Account-, Anzeige- und
-  Passwortdaten in einen Frame und fragt den Dienst. **Jeder** Fehler
-  (Dienst aus, Timeout, Protokollfehler, Busy) führt zu `TRUE` = die
-  Standard-AD-Komplexität greift weiter (Fail-open).
-- Alle Logik liegt im Dienst, der auf jedem beschreibbaren DC läuft.
+- The DLL is deliberately "dumb": it packages account, display-name and
+  password data into one frame and asks the service. **Any** error (service
+  down, timeout, protocol error, busy) yields `TRUE` = the stock AD password
+  complexity applies (fail-open).
+- All logic lives in the service, which runs on every writable DC.
 
 ---
 
-## 2. Registry-Schema
+## 2. Registry schema
 
-### 2.1 Dienst-Konfiguration
+### 2.1 Service configuration
 
-Pfad: `HKLM\SOFTWARE\madeByDast\ADpassSvc`
+Path: `HKLM\SOFTWARE\madeByDast\ADpassSvc`
 
-| Wert | Typ | Default | Bereich | Wirkung |
+| Value | Type | Default | Range | Effect |
 |---|---|---|---|---|
-| `MaxClients` | REG_DWORD | 32 | 1–1024 | max. gleichzeitige Pipe-Clients (Semaphor; mehr Verbindungen bekommen `BUSY` → DLL akzeptiert) |
-| `ConnectTimeoutMs` | REG_DWORD | 1000 | 100–60000 | Wartezeit des Dienstes aufPipe-Client-Antworten beim Schreiben |
-| `IoTimeoutMs` | REG_DWORD | 2000 | 100–60000 | Lese-/Schreib-Timeout pro Client-Verbindung |
-| `CacheRefreshSec` | REG_DWORD | 900 | 30–86400 | Intervall für Hintergrund-Auffrischung des GUID→DN-Cache |
+| `MaxClients` | REG_DWORD | 32 | 1–1024 | max. concurrent pipe clients (semaphore; excess connections receive `BUSY` → DLL accepts) |
+| `ConnectTimeoutMs` | REG_DWORD | 1000 | 100–60000 | time the service waits when writing to a pipe client |
+| `IoTimeoutMs` | REG_DWORD | 2000 | 100–60000 | read/write timeout per client connection |
+| `CacheRefreshSec` | REG_DWORD | 900 | 30–86400 | interval for the background refresh of the GUID→DN cache |
 
-Die Timeouts der **DLL** (Wartezeit auf die Pipe bzw. auf die Antwort) sind zur
-Build-Zeit fest verdrahtet (1 s / 2 s) — der Dienst ist per Registry
-feinsteuerbar, die DLL bewusst nicht.
+The **DLL** timeouts (waiting for the pipe / for the answer) are fixed at
+build time (1 s / 2 s) — the service is tunable via registry, the DLL is
+deliberately not.
 
-### 2.2 Regeln
+### 2.2 Rules
 
-Pfad: `HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\<nn>`
+Path: `HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\<nn>`
 
-`<nn>` ist eine Nummer (z. B. `01`, `02`, …). Sie dient als **Regel-ID** im
-Event-Log und als deterministischer Tie-Breaker bei gleichem Gewicht.
+`<nn>` is a number (e.g. `01`, `02`, …). It serves as the **rule ID** in the
+event log and as the deterministic tie-breaker for equal weights.
 
-| Wert | Typ | Pflicht | Wirkung |
+| Value | Type | Required | Effect |
 |---|---|---|---|
-| `Condition` | REG_SZ | ja | DSL-Ausdruck, siehe Abschnitt 4. Ohne `Condition` = Catch-all (matcht alle Konten) |
-| `Weight` | REG_DWORD | nein (0) | 32 Bit; **höchstes Gewicht unter den passenden Regeln gewinnt** |
-| `Policy` | REG_SZ | nein | Name eines Eintrags unter `Policies\`; dessen Parameter werden beim Laden als `AND`-Terme in die Condition hineinkompiliert |
+| `Condition` | REG_SZ | yes | DSL expression, see section 4. Missing `Condition` = catch-all (matches every account) |
+| `Weight` | REG_DWORD | no (0) | 32 bit; the **highest weight among matching rules wins** |
+| `Policy` | REG_SZ | no | name of an entry under `Policies\`; its parameters are compiled into the condition as `AND` terms at load time |
 
-### 2.3 Policy-Makros
+### 2.3 Policy macros
 
-Pfad: `HKLM\SOFTWARE\madeByDast\ADpassSvc\Policies\<name>`
+Path: `HKLM\SOFTWARE\madeByDast\ADpassSvc\Policies\<name>`
 
-Bequemlichkeits-Abkürzungen für die häufigsten Passwort-Anforderungen. Beim
-Laden werden sie in die Bedingung der referenzierenden Regel kompiliert
-(Abschnitt 3.4). Eine Regel kann zusätzlich eigene Passwort-Prädikate haben.
+Convenience shortcuts for the most common password requirements. At load
+time they are compiled into the condition of the referencing rule
+(section 3.4). A rule may add its own password predicates on top.
 
-| Wert | Typ | wird zu |
+| Value | Type | becomes |
 |---|---|---|
 | `MinLength` | REG_DWORD | `PwdMinLen(<n>)` |
 | `RequireUpper` | REG_DWORD (1) | `PwdMatch("[A-Z]")` |
@@ -99,156 +97,157 @@ Laden werden sie in die Bedingung der referenzierenden Regel kompiliert
 | `ForbidAccountName` | REG_DWORD (1) | `NameNotIn("account")` |
 | `ForbidFullName` | REG_DWORD (1) | `NameNotIn("fullname")` |
 
-Referenziert `Policy` eine fehlende Policy, schreibt der Dienst eine Warnung
-ins Event-Log; die Regel bleibt mit ihren eigenen Bedingungstermen aktiv.
+If `Policy` references a missing policy, the service logs a warning; the
+rule stays active with its own condition terms only.
 
-### 2.4 Verbotene Muster (`NotLike`)
+### 2.4 Banned patterns (`NotLike`)
 
-Pfad: `HKLM\SOFTWARE\madeByDast\patterns\<gruppe>\<frei wählbarer Name>`
-
-| | |
-|---|---|
-| `<gruppe>` | Name, den die Bedingung referenziert: `NotLike("<gruppe>")` |
-| `<frei wählbarer Name>` | Wertname, nur für das Event-Log (Begründung bei Reject) |
-| Wert (REG_SZ) | **Regex**, matcht case-insensitive auf Teilstrings des Passworts |
-
-`NotLike("G")` ist TRUE, solange **kein** Muster der Gruppe G im Passwort
-auftaucht. Ein Treffer → Regelbedingung FALSE → Reject; das Event-Log nennt
-den Wertnamen als Grund.
-
-### 2.5 Cache (vom Dienst verwaltet)
-
-Pfad: `HKLM\SOFTWARE\madeByDast\ADpassSvc\Cache`
-
-Der Dienst legt hier selbst an und aktualisiert:
+Path: `HKLM\SOFTWARE\madeByDast\patterns\<group>\<freely chosen name>`
 
 | | |
 |---|---|
-| `Cache\Epoch` | REG_DWORD, UNIX-Zeit der letzten vollständigen Auffrischung |
-| `Cache\Ou\<GUID>\Dn` | REG_SZ, aufgelöster DN der OU |
-| `Cache\Ou\<GUID>\ResolvedAt` | REG_DWORD, Zeitstempel der Auflösung |
+| `<group>` | name referenced by the condition: `NotLike("<group>")` |
+| `<freely chosen name>` | value name, only used in the event log (reason given on reject) |
+| value (REG_SZ) | **regex**, matched case-insensitively as a substring of the password |
 
-Admins dürfen das ansehen; manuelles Löschen ist harmlos (der Dienst löst neu
-auf). GUIDs, die sich nicht auflösen lassen (z. B. gelöschte OU), führen
-dazu, dass die betreffende Bedingung FALSE liefert.
+`NotLike("G")` is TRUE as long as **none** of the patterns in group G appears
+in the password. A hit → rule condition FALSE → reject; the event log names
+the value as the reason.
+
+### 2.5 Cache (managed by the service)
+
+Path: `HKLM\SOFTWARE\madeByDast\ADpassSvc\Cache`
+
+The service creates and updates this itself:
+
+| | |
+|---|---|
+| `Cache\Epoch` | REG_DWORD, UNIX time of the last full refresh |
+| `Cache\Ou\<GUID>\Dn` | REG_SZ, resolved DN of the OU |
+| `Cache\Ou\<GUID>\ResolvedAt` | REG_DWORD, timestamp of the resolution |
+
+Admins may look at it; deleting entries is harmless (the service resolves
+again). GUIDs that cannot be resolved (e.g. a deleted OU) make the
+respective condition evaluate FALSE.
 
 ---
 
-## 3. Auswertung als Formeln
+## 3. Evaluation as formulas
 
-### 3.1 Selektion: welche Regel entscheidet?
+### 3.1 Selection: which rule decides?
 
-    AccountMatch(r)  =  Condition(r)  ausgewertet mit allen Passwort-Prädikaten = TRUE
-    Winner           =  die Regel r mit maximal Weight(r) unter allen r mit AccountMatch(r)
+    AccountMatch(r)  =  Condition(r)  evaluated with all password predicates = TRUE
+    Winner           =  the rule r with maximum Weight(r) among all r with AccountMatch(r)
 
-- Es gewinnt also **genau eine** Regel — die mit dem höchsten Gewicht unter
-  denen, deren *Account-Teil* passt.
-- Passwort-Prädikate (`PwdMatch`, `PwdNotMatch`, `PwdMinLen`, `NotLike`,
-  `NameNotIn`) zählen bei der Selektion als TRUE, entscheiden aber danach im
-  Urteil. So kann dieselbe Bedingung „wer bist du“ und „was musst du können“
-  in einem Ausdruck vereinen.
-- `Winner = ∅` (kein Account-Match) → **ACCEPT** (Standard-AD-Komplexität gilt).
+- Exactly **one** rule wins — the one with the highest weight among those
+  whose *account part* matches.
+- Password predicates (`PwdMatch`, `PwdNotMatch`, `PwdMinLen`, `NotLike`,
+  `NameNotIn`) count as TRUE during selection but then decide the verdict.
+  This lets one expression combine "who are you" and "what must your
+  password do".
+- `Winner = ∅` (no account match) → **ACCEPT** (stock AD complexity applies).
 
-### 3.2 Urteil
+### 3.2 Verdict
 
     Verdict  =  Cond_Winner(Account, Password)  ?  ACCEPT  :  REJECT
 
-- TRUE = „gut genug“ → Passwort wird angenommen.
-- FALSE = „nicht gut genug“ → Passwort wird abgelehnt; im Event-Log steht
-  Regel-ID und das **erste** Prädikat, das FALSE lieferte (ohne Passwortinhalt).
+- TRUE = "good enough" → password accepted.
+- FALSE = "not good enough" → password rejected; the event log contains the
+  rule ID and the **first** predicate that returned FALSE (without password
+  content).
 
-### 3.3 Fehler-Pfade (Fail-open durchgängig)
+### 3.3 Error paths (fail-open throughout)
 
-    Parsefehler in Cond(r)   ->  Regel r wird ignoriert + Warn-Event
-    GUID nicht auflösbar     ->  Prädikat = FALSE (Regel matcht nicht)
-    LDAP/SAM-Fehler im Dienst->  ACCEPT + Error-Event (Standard-AD gilt)
-    Dienst nicht erreichbar  ->  DLL liefert TRUE (Standard-AD gilt)
+    Parse error in Cond(r)   ->  rule r is ignored + warning event
+    GUID not resolvable      ->  predicate = FALSE (rule does not match)
+    LDAP/SAM error in service->  ACCEPT + error event (stock AD applies)
+    Service unreachable      ->  DLL returns TRUE (stock AD applies)
 
-Ein Konfigurationsfehler kann die Politik also **niemals härter** machen als
-das Standard-AD, sondern nur weicher. Das ist Absicht: ein Typo soll niemanden
-aussperren.
+A configuration error can therefore **never** make the policy stricter than
+stock AD — only softer. That is intentional: a typo should never lock
+anyone out.
 
-### 3.4 Policy-Makro-Expansion
+### 3.4 Policy macro expansion
 
     Cond_final(r)  =  Cond(r)  ∧  PwdMinLen(n)  ∧  PwdMatch("[A-Z]")  ∧  …
 
-Alle Makro-Terme der referenzierten Policy werden beim Laden als
-`AND`-Kette **ans Ende** der Bedingung gehängt. Beispiel:
+All macro terms of the referenced policy are appended as an `AND` chain to
+the condition at load time. Example:
 
     Condition = "IsLocatedBelow(\"{g-corp}\")"
-    Policy    = "standard"     mit  MinLength=12, RequireUpper=1, RequireSpecial=1
+    Policy    = "standard"     with  MinLength=12, RequireUpper=1, RequireSpecial=1
 
-wird zu
+becomes
 
     IsLocatedBelow("{g-corp}") AND PwdMinLen(12) AND PwdMatch("[A-Z]") AND PwdMatch("[^A-Za-z0-9]")
 
-### 3.5 OU-Prädikate
+### 3.5 OU predicates
 
-    Resolve(g)            =  objectGUID g  ->  DN der OU  (Cache, sonst LDAP <GUID=...>)
-    IsLocatedBelow(g)     =  DN(User)  endet auf  Resolve(g)   (Grenze: ',' oder gleich)
+    Resolve(g)            =  objectGUID g  ->  DN of the OU  (cache, else LDAP <GUID=...>)
+    IsLocatedBelow(g)     =  DN(User)  ends with  Resolve(g)   (boundary: ',' or equal)
     IsLocatedIn(g)        =  ParentDN(User)  ==  Resolve(g)
 
-- `IsLocatedBelow` matcht die OU selbst **und** jeden Teilbaum darunter —
-  inklusive dem Fall „gleiche GUID“ (dann ist auch `IsLocatedIn` TRUE).
-- `IsLocatedIn` matcht nur die **direkte** Platzierung (Parent-OU muss genau
-  die referenzierte OU sein).
-- Wichtig: `Resolve(g)` liefert den **vollständigen DN** der OU, z. B.
-  `OU=IT,OU=Corp,DC=corp,DC=local` — nicht nur `OU=IT`.
+- `IsLocatedBelow` matches the OU itself **and** every subtree below it —
+  including the "same GUID" case (then `IsLocatedIn` is also TRUE).
+- `IsLocatedIn` matches only the **direct** placement (the parent OU must be
+  exactly the referenced OU).
+- Important: `Resolve(g)` returns the **full DN** of the OU, e.g.
+  `OU=IT,OU=Corp,DC=corp,DC=local` — not just `OU=IT`.
 
-### 3.6 Passwort-Prädikate
+### 3.6 Password predicates
 
     PwdMatch(rx)     =  Search(Pwd, rx)              (case-sensitive)
     PwdNotMatch(rx)  =  ¬Search(Pwd, rx)             (case-sensitive)
-    PwdMinLen(n)     =  LaengeUTF8(Pwd) >= n
+    PwdMinLen(n)     =  UTF8Length(Pwd) >= n
     NotLike(G)       =  ¬∃ (name,rx) ∈ Patterns(G) : Search_ci(Pwd, rx)
-    NameNotIn(s)     =  ¬Contains_ci(Pwd, Name_s)   (nur wenn |Name_s| >= 3)
+    NameNotIn(s)     =  ¬Contains_ci(Pwd, Name_s)   (only if |Name_s| >= 3)
 
-- `NotLike` ist case-insensitive, `PwdMatch`/`PwdNotMatch` nicht — so kann
-  man z. B. verlangen, dass ein Passwort mit Großbuchstaben **beginnt**
-  (`PwdMatch("^[A-Z]")`), während QWERTZ-Verbote groß/klein egal sind.
-- Passwörter liegen intern als UTF-8 vor; `PwdMinLen` zählt Bytes. Für
-  ASCII ändert das nichts; Umlaute zählen 2 Bytes.
+- `NotLike` is case-insensitive; `PwdMatch`/`PwdNotMatch` are not — so you
+  can, e.g., require the password to **start** with an uppercase letter
+  (`PwdMatch("^[A-Z]")`) while QWERTZ bans are case-insensitive.
+- Passwords are UTF-8 internally; `PwdMinLen` counts bytes. For ASCII this
+  makes no difference; umlauts count 2 bytes.
 
-### 3.7 Gleichstand
+### 3.7 Ties
 
-    Weight(r1) == Weight(r2)  und beide matchen
-        ->  die Regel mit der niedrigeren Nummer (Subkey-Name) gewinnt,
-            Warn-Event ADP_MSG_WEIGHT_TIE weist darauf hin.
+    Weight(r1) == Weight(r2)  and both match
+        ->  the rule with the lower number (subkey name) wins,
+            warning event ADP_MSG_WEIGHT_TIE points this out.
 
-Gewichte sollen technisch eindeutig sein — 32 Bit Platz reichen.
+Weights should be technically unique — 32 bits of space are plenty.
 
-### 3.8 Durchgerechnetes Beispiel
+### 3.8 Worked example
 
-Regelwerk:
+Rule set:
 
-| Regel | Weight | Condition (gekürzt) |
+| Rule | Weight | Condition (abbreviated) |
 |---|---|---|
 | 01 | 10 | `IsLocatedBelow("{g-corp}")` |
 | 02 | 20 | `IsLocatedBelow("{g-corp-it}") AND PwdMinLen(14) AND NotLike("common")` |
 | 03 | 50 | `IsMemberOf("S-1-…-512") AND PwdMinLen(20)` |
 
-Konto: `jdoe`, DN `CN=John Doe,OU=IT,OU=Corp,DC=corp,DC=local`,
-Mitglied in `IT-Users` (nicht in Domain-Admins).
+Account: `jdoe`, DN `CN=John Doe,OU=IT,OU=Corp,DC=corp,DC=local`,
+member of `IT-Users` (not Domain Admins).
 
-1. Selektion (nur Account-Teile):
-   - 01: unter Corp ✓
-   - 02: unter Corp\IT ✓
-   - 03: nicht Mitglied ✗
-   - **Winner = 02** (Weight 20 > 10)
-2. Urteil mit Passwort `Qwertz!2024`:
-   - `PwdMinLen(14)` → 11 Zeichen → **FALSE** → REJECT,
-     Event: `... rejected by rule 02: PwdMinLen(14)`
-3. Urteil mit Passwort `Lampe-Hafen-42!`:
-   - Länge 15 ✓, `NotLike("common")` ✓ (kein qwertz/123/abc) → **TRUE** → ACCEPT
+1. Selection (account parts only):
+   - 01: below Corp ✓
+   - 02: below Corp\IT ✓
+   - 03: not a member ✗
+   - **Winner = 02** (weight 20 > 10)
+2. Verdict with password `Qwertz!2024`:
+   - `PwdMinLen(14)` → 11 characters → **FALSE** → REJECT,
+     event: `... rejected by rule 02: PwdMinLen(14)`
+3. Verdict with password `Lampe-Hafen-42!`:
+   - length 15 ✓, `NotLike("common")` ✓ (no qwertz/123/abc) → **TRUE** → ACCEPT
 
-Wäre `jdoe` zusätzlich Domain-Admin, gewönne Regel 03 (Weight 50) und
-verlangte 20 Zeichen.
+If `jdoe` were also a Domain Admin, rule 03 (weight 50) would win and
+require 20 characters.
 
 ---
 
-## 4. DSL-Referenz (Condition)
+## 4. DSL reference (Condition)
 
-### 4.1 Grammatik (EBNF)
+### 4.1 Grammar (EBNF)
 
     expr     = and_expr , { "OR" , and_expr } ;
     and_expr = unary , { "AND" , unary } ;
@@ -256,94 +255,93 @@ verlangte 20 Zeichen.
     primary  = "(" , expr , ")" | FUNC , "(" , ARG , ")" ;
     ARG      = '"' , string , '"' | number ;
 
-Bindung (stärkste zuerst): `NOT` > `AND` > `OR`. Schlüsselwörter und
-Funktionsnamen sind case-insensitive (`not`, `And`, `ismemberof` funktionieren).
+Precedence (strongest first): `NOT` > `AND` > `OR`. Keywords and function
+names are case-insensitive (`not`, `And`, `ismemberof` all work).
 
-### 4.2 String-Argumente
+### 4.2 String arguments
 
-Strings stehen in `"..."`. Innerhalb des Strings:
+Strings are enclosed in `"..."`. Inside the string:
 
-| Escapes | Bedeutung |
+| Escapes | Meaning |
 |---|---|
-| `\"` | wörtliches Anführungszeichen |
-| `\\` | wörtlicher Backslash |
-| alles andere (auch `\d`, `[`, `{`) | bleibt unverändert → geht 1:1 an die Regex |
+| `\"` | literal double quote |
+| `\\` | literal backslash |
+| everything else (also `\d`, `[`, `{`) | passed through unchanged → goes 1:1 to the regex |
 
-Weil `\\` ein Backslash ist, kann man `\d` auch als `\\d` schreiben — beide
-Formen landen als `\d` bei der Regex. Empfehlung: einfach `\d` schreiben.
+Because `\\` is a backslash, `\d` can also be written `\\d` — both forms
+reach the regex as `\d`. Recommendation: just write `\d`.
 
-### 4.3 Funktionen
+### 4.3 Functions
 
-| Funktion | Argument | Kontext | TRUE, wenn … |
+| Function | Argument | Context | TRUE when … |
 |---|---|---|---|
-| `IsMemberOf("<objectSID>")` | SID-String | Account | SID in `tokenGroups` (inkl. verschachtelter Gruppen und primärer Gruppe) |
-| `IsLocatedIn("<objectGUID>")` | GUID-String (mit/ohne `{}`) | Account | Konto direkt in dieser OU liegt |
-| `IsLocatedBelow("<objectGUID>")` | GUID-String | Account | Konto in der OU oder einem Unterbaum liegt |
-| `PwdMatch("<regex>")` | Regex | Passwort | Regex im Passwort gefunden wird |
-| `PwdNotMatch("<regex>")` | Regex | Passwort | Regex **nicht** gefunden wird |
-| `PwdMinLen(<n>)` | Zahl ≤ 65535 | Passwort | UTF-8-Länge ≥ n |
-| `NotLike("<gruppe>")` | Pattern-Gruppe | Passwort | keins der Muster der Gruppe vorkommt |
-| `NameNotIn("account")` / `NameNotIn("fullname")` | Subjekt | Passwort | Passwort den Kontonamen bzw. Anzeigenamen nicht enthält (Namen < 3 Zeichen werden ignoriert) |
+| `IsMemberOf("<objectSID>")` | SID string | account | SID is in `tokenGroups` (incl. nested groups and primary group) |
+| `IsLocatedIn("<objectGUID>")` | GUID string (with/without `{}`) | account | account is directly inside that OU |
+| `IsLocatedBelow("<objectGUID>")` | GUID string | account | account is in the OU or any subtree below |
+| `PwdMatch("<regex>")` | regex | password | regex is found in the password |
+| `PwdNotMatch("<regex>")` | regex | password | regex is **not** found |
+| `PwdMinLen(<n>)` | number ≤ 65535 | password | UTF-8 length ≥ n |
+| `NotLike("<group>")` | pattern group | password | none of the group's patterns occurs |
+| `NameNotIn("account")` / `NameNotIn("fullname")` | subject | password | password does not contain the account/display name (names < 3 characters are ignored) |
 
-Regeln **ohne** `Condition`-Wert sind Catch-alls (matchen jeden Account) —
-nützlich als bewusste Default-Regel mit eigenem Weight.
+Rules **without** a `Condition` value are catch-alls (match every account) —
+useful as an explicit default rule with its own weight.
 
 ---
 
-## 5. Regex-Referenz
+## 5. Regex reference
 
-Die Engine arbeitet auf **Unicode-Codepoints** (Passwort wird UTF-8 dekodiert),
-nicht auf Bytes — `[ÄÖÜ]` funktioniert.
+The engine works on **Unicode code points** (the password is UTF-8 decoded),
+not on bytes — `[ÄÖÜ]` works.
 
-| Element | Bedeutung |
+| Element | Meaning |
 |---|---|
-| `x` | Literal (auch Unicode) |
-| `.` | beliebiges Zeichen außer Zeilenumbruch |
-| `[abc]`, `[a-z0-9]` | Zeichenklasse, Bereiche erlaubt |
-| `[^…]` | negierte Klasse |
-| `^`, `$` | Anfang/Ende des Passworts (Anker) |
-| `*`, `+`, `?` | 0+, 1+, 0/1 Wiederholungen (greedy) |
-| `{m}`, `{m,n}`, `{m,}` | exakt m, m…n, mindestens m (max. 4096) |
-| `|`, `()` | Alternation, Gruppierung |
-| `\d \D \w \W \s \S` | Ziffer / Wortzeichen / Whitespace (+ Negation) |
-| `\n \r \t` | Steuerzeichen |
-| `\xHH`, `\uHHHH` | Byte / Codepoint hexadezimal |
-| `\.` `\(` … | Escape jedes Metazeichens |
+| `x` | literal (including Unicode) |
+| `.` | any character except newline |
+| `[abc]`, `[a-z0-9]` | character class, ranges allowed |
+| `[^…]` | negated class |
+| `^`, `$` | start/end of the password (anchors) |
+| `*`, `+`, `?` | 0+, 1+, 0/1 repetitions (greedy) |
+| `{m}`, `{m,n}`, `{m,}` | exactly m, m…n, at least m (max. 4096) |
+| `|`, `()` | alternation, grouping |
+| `\d \D \w \W \s \S` | digit / word character / whitespace (+ negation) |
+| `\n \r \t` | control characters |
+| `\xHH`, `\uHHHH` | byte / code point hexadecimal |
+| `\.` `\(` … | escape any metacharacter |
 
-**Wichtige Eigenschaften:**
+**Important properties:**
 
-- **Substring-Semantik**: `rex_search` findet Muster überall im Passwort.
-  `PwdMatch("[0-9]")` = „enthält irgendwo eine Ziffer“. Mit `^…$` macht man
-  exakte Ganz-Passwort-Matches.
-- **Case-insensitivity**: nur `NotLike` matcht groß/klein-unabhängig.
-  `PwdMatch("[A-Z]")` verlangt wirklich Großbuchstaben.
-- **Nicht unterstützt** (bewusst): Backreferences (`\1`), Lookahead/Lookbehind,
-  lazy Quantifier (`*?`), `{n,m}` über 4096. Um „drei gleiche Zeichen“ zu
-  verbieten, listet man Häufungen stattdessen in `NotLike` ein (S8) oder
-  verbietet häufige Einzelfälle gezielt.
-
----
-
-## 6. Szenarien
-
-Alle Blöcke sind im **regedit-Export-Format** (`Windows Registry Editor
-Version 5.00`). Zum Übernehmen: Text in eine `.reg`-Datei speichern und mit
-Doppelklick importieren (schreibt real in HKLM!) oder Zeile für Zeile per
-`reg add` setzen.
-
-**Doppelte Escaping-Stufe beachten:** In `.reg`-Dateien ist `\"` ein
-Anführungszeichen und `\\` ein Backslash *innerhalb des Registry-Werts*. Ein
-DSL-String mit Regex-Backslash wird dadurch doppelt escaped:
-
-    DSL:     PwdMatch("\d{3}")          (Backslash vor d)
-    .reg:    "PwdMatch(\"\\d{3}\")"     (Backslash verdoppelt, Quotes escaped)
-
-Platzhalter in den Beispielen: `{g-…}` steht für eine echte objectGUID,
-`S-1-…` für eine echte objectSID — Anhang A zeigt, wie man sie ermittelt.
+- **Substring semantics**: `rex_search` finds patterns anywhere in the
+  password. `PwdMatch("[0-9]")` = "contains a digit somewhere". `^…$` makes
+  exact whole-password matches.
+- **Case sensitivity**: only `NotLike` matches case-insensitively.
+  `PwdMatch("[A-Z]")` really requires an uppercase letter.
+- **Not supported** (by design): backreferences (`\1`), lookahead/lookbehind,
+  lazy quantifiers (`*?`), `{n,m}` above 4096. To ban "three identical
+  characters", list common runs in `NotLike` (S8) instead — a generic
+  `(.)\1{2}` cannot be expressed without backreferences.
 
 ---
 
-### S1 — Basis-Konfiguration des Dienstes
+## 6. Scenarios
+
+All blocks use the **regedit export format** (`Windows Registry Editor
+Version 5.00`). To apply: save the text as a `.reg` file and double-click
+(writes to HKLM for real!) or set the values line by line via `reg add`.
+
+**Mind the double escaping layer:** in `.reg` files, `\"` is a double quote
+and `\\` is a backslash *inside the registry value*. A DSL string containing
+a regex backslash is therefore escaped twice:
+
+    DSL:     PwdMatch("\d{3}")          (backslash before d)
+    .reg:    "PwdMatch(\"\\d{3}\")"     (backslash doubled, quotes escaped)
+
+Placeholders in the examples: `{g-…}` stands for a real objectGUID,
+`S-1-…` for a real objectSID — Appendix A shows how to obtain them.
+
+---
+
+### S1 — Base configuration of the service
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -356,15 +354,16 @@ Windows Registry Editor Version 5.00
 ```
 
 MaxClients=32, ConnectTimeoutMs=1000, IoTimeoutMs=2000, CacheRefreshSec=900 —
-alles Default-Werte, explizit gesetzt als Dokumentation. Auf stark belasteten
-DCs `MaxClients` erhöhen; bei trauter Infrastruktur `IoTimeoutMs` verringern,
-damit Passwort-Änderungen nicht lange blockieren.
+all defaults, set explicitly as documentation. On heavily loaded DCs raise
+`MaxClients`; in a trusted infrastructure lower `IoTimeoutMs` so password
+changes do not block for long.
 
 ---
 
-### S2 — Standard-User einer OU mit Policy-Makros
+### S2 — Standard users of an OU with policy macros
 
-Jeder im Baum `OU=Users,OU=Corp,…` bekommt: 12 Zeichen, Groß+Klein+Ziffer.
+Everyone in the tree `OU=Users,OU=Corp,…` gets: 12 characters,
+upper+lower+digit.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -382,11 +381,11 @@ Windows Registry Editor Version 5.00
 "ForbidAccountName"=dword:00000001
 ```
 
-- `11111111-…` = objectGUID der OU `OU=Users,OU=Corp,DC=corp,DC=local`.
-- Effektive Bedingung nach Makro-Expansion:
+- `11111111-…` = objectGUID of the OU `OU=Users,OU=Corp,DC=corp,DC=local`.
+- Effective condition after macro expansion:
   `IsLocatedBelow(…) AND PwdMinLen(12) AND PwdMatch("[A-Z]") AND PwdMatch("[a-z]") AND PwdMatch("[0-9]") AND NameNotIn("account")`
-- `HeinBlöd123` (12) ✓ — `heinbloed123` ✗ (kein Großbuchstabe),
-  `jdoePasswort1` ✗ (enthält Kontonamen).
+- `HeinBlöd123` (12) ✓ — `heinbloed123` ✗ (no uppercase),
+  `jdoePasswort1` ✗ (contains the account name).
 
 Test:
 
@@ -394,10 +393,10 @@ Test:
 
 ---
 
-### S3 — Administratoren via objectSID (strenger)
+### S3 — Administrators via objectSID (stricter)
 
-Gruppen-Prädikate sind SID-basiert — Umbenennen/Verschieben der Gruppe ist
-egal, verschachtelte Mitgliedschaft zählt.
+Group predicates are SID-based — renaming/moving the group does not matter,
+nested membership counts.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -416,17 +415,17 @@ Windows Registry Editor Version 5.00
 "ForbidAccountName"=dword:00000001
 ```
 
-- `-512` = Domain Admins, `-519` = Enterprise Admins (bekannte RIDs).
-- Weight 50 >> 10: Admins „überholen“ jede OU-Regel (S2), selbst wenn sie in
-  derselben OU liegen.
+- `-512` = Domain Admins, `-519` = Enterprise Admins (well-known RIDs).
+- Weight 50 >> 10: admins "overtake" any OU rule (S2), even if they sit in
+  the same OU.
 
 ---
 
-### S4 — Service-Konten: lang, ohne Leerzeichen, ohne Namensteile
+### S4 — Service accounts: long, no spaces, no name parts
 
-Service-Konten landen oft in einer eigenen OU und dürfen Legacy-Systeme
-füttern — deshalb lange Passphrase, aber ohne Leerzeichen und ohne
-Sonderzeichen, die manche Systeme nicht mögen.
+Service accounts often live in their own OU and feed legacy systems —
+therefore a long passphrase but without spaces and without characters some
+systems dislike.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -436,18 +435,18 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:0000001e
 ```
 
-- `PwdNotMatch(" ")` verbietet Leerzeichen (Word-Splitting in alten Tools).
-- `PwdNotMatch("[\"';]")` verbietet `"` `'` `;` — häufige Injection-Quellen in
-  Verbindungs-Strings. Beachte das Doppel-Escaping: `\"` im DSL-String wird in
-  der `.reg`-Zeile zu `\\\"`.
-- Weight 30: stärker als die Standard-OU-Regel, schwächer als Admins.
+- `PwdNotMatch(" ")` bans spaces (word splitting in old tools).
+- `PwdNotMatch("[\"';]")` bans `"` `'` `;` — common injection sources in
+  connection strings. Mind the double escaping: `\"` in the DSL string
+  becomes `\\\"` in the `.reg` line.
+- Weight 30: stronger than the standard OU rule, weaker than admins.
 
 ---
 
-### S5 — `IsLocatedIn` vs `IsLocatedBelow` im direkten Vergleich
+### S5 — `IsLocatedIn` vs `IsLocatedBelow` compared
 
-Aufgabe: Alle unter `Corp` brauchen 12 Zeichen, aber **direkt** in
-`OU=Corp\Special` liegende Konten brauchen zusätzlich ein Sonderzeichen.
+Task: everyone under `Corp` needs 12 characters, but accounts **directly**
+in `OU=Corp\Special` additionally need a special character.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -462,13 +461,11 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:00000014
 ```
 
-- Konto in `OU=Special,OU=Corp,…`: Regel 05 gewinnt (Weight 20). Muss Sonder-
-  zeichen enthalten, denn die Regel-05-Bedingung verlangt es zusätzlich zu
-  den (durch Selektion irrelevanten) Regel-04-Anforderungen? Nein —
-  entscheidend ist **nur** die Winner-Regel: `PwdMatch("[^A-Za-z0-9]")`.
-  Die 12 Zeichen aus Regel 04 gelten dann **nicht mehr**! Will man „beides“,
-  vererbt man im Winner:
-- Variante mit Vererbung:
+- Account in `OU=Special,OU=Corp,…`: rule 05 wins (weight 20) and requires
+  the special character — but the 12 characters from rule 04 **no longer
+  apply**! Only the winner rule counts. If you want "both", inherit in the
+  winner:
+- Variant with inheritance:
 
 ```reg
 [HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\05]
@@ -476,15 +473,15 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:00000014
 ```
 
-**Merkregel:** Nur die Winner-Regel zählt. Sub-OU-Regeln müssen alle
-Anforderungen wiederholen oder per `Policy` referenzieren.
+**Rule of thumb:** only the winner rule counts. Sub-OU rules must repeat all
+requirements or reference them via `Policy`.
 
 ---
 
-### S6 — Ausschluss per `NOT`: Alte OU ausnehmen
+### S6 — Exclusion via `NOT`: exempt an old OU
 
-„Alle Benutzer der Domäne, aber wer in `OU=Deprecated` liegt, unterliegt
-uns nicht (dort gilt Standard-AD).“
+"All users of the domain, but whoever sits in `OU=Deprecated` is not
+subject to us (stock AD applies there)."
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -495,17 +492,17 @@ Windows Registry Editor Version 5.00
 "Policy"="standard"
 ```
 
-- Weight 1 = bewusst niedrig: jede spezialisierte Regel (Admins, Service…)
-  gewinnt darüber.
-- Konten in `OU=Deprecated` matchen die Regel nicht → Winner = ∅ → ACCEPT,
-  Standard-AD.
+- Weight 1 = deliberately low: every specialized rule (admins, service…)
+  wins over it.
+- Accounts in `OU=Deprecated` do not match the rule → Winner = ∅ → ACCEPT,
+  stock AD.
 
 ---
 
-### S7 — ODER-Gruppen: Tier-0 inkl. Break-Glass-Konten
+### S7 — OR groups: Tier-0 including break-glass accounts
 
-Zwei Gruppen (Tier-0-Admins + separater Break-Glass-Account-Gruppe) bekommen
-die schärfste Policy.
+Two groups (Tier-0 admins + a separate break-glass account group) get the
+sharpest policy.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -515,17 +512,17 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:00000064
 ```
 
-- Klammern sind Pflicht: `AND` bindet stärker als `OR`.
-- Weight 100 = höchste Stufe im Beispiel.
-- 25 Zeichen + komplette Blacklist — für Konten, die sonst per MFA/Smartcard
-  arbeiten und deren Passwort nur den Notfall bedient.
+- Parentheses are mandatory: `AND` binds stronger than `OR`.
+- Weight 100 = highest tier in this example.
+- 25 characters + complete blacklist — for accounts that otherwise work via
+  MFA/smartcard and whose password only serves emergencies.
 
 ---
 
-### S8 — Tastatur-Walks und Zahlenfolgen (NotLike-Gruppe „common“)
+### S8 — Keyboard walks and digit sequences (NotLike group "common")
 
-NIST 800-63B §5.1.1.2 verlangt Blocklists u. a. für „repetitive or sequential
-characters“. Unsere NotLike-Gruppe setzt das um:
+NIST 800-63B §5.1.1.2 requires blocklists including "repetitive or
+sequential characters". Our NotLike group implements that:
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -549,19 +546,19 @@ Windows Registry Editor Version 5.00
 "rep-000"="000"
 ```
 
-- Case-insensitive: `QWERTZ`, `AbC` usw. werden ebenfalls erwischt.
-- `rep-aaa`=“aaa” erwischt `aaa`, aber auch `Aaaabc`? Ja — Substring-Suche.
-  Wer nur „3 gleiche Zeichen am Stück“ meint, listet die üblichen Kandidaten
-  (aaa, bbb, …) einzeln; ein generisches `(.)\1{2}` ist ohne Backreferences
-  nicht ausdrückbar (Abschnitt 5).
-- Verwendung: `… AND NotLike("common")` in der Zielregel (siehe S12/S14).
+- Case-insensitive: `QWERTZ`, `AbC` etc. are caught as well.
+- `rep-aaa`="aaa" catches `aaa` and also `Aaaabc`? Yes — substring search.
+  If you only mean "3 identical characters in a row", list the common
+  candidates (aaa, bbb, …) individually; a generic `(.)\1{2}` cannot be
+  expressed without backreferences (section 5).
+- Usage: `… AND NotLike("common")` in the target rule (see S12/S14).
 
 ---
 
-### S9 — Jahreszahlen und Saisons
+### S9 — Year numbers and seasons
 
-Klassiker: `Sommer2024!`, `Firma2025#`. Jahreszahlen und Wortschatz per
-Regex bzw. NotLike verbieten.
+Classic: `Sommer2024!`, `Firma2025#`. Ban year numbers and vocabulary via
+regex resp. NotLike.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -579,17 +576,17 @@ Windows Registry Editor Version 5.00
 "w6"="ostern"
 ```
 
-- `(19|20)[0-9]{2}` = vierstellige Jahreszahl 1900–2099 irgendwo im Passwort.
-- `NotLike("seasons")` ist case-insensitive → `SOMMER2024!` scheitert an
-  zweifach: Jahreszahl-Regex (case-egal) und Saison (ci).
-- Grenze: `pwdnotmatch` mit Jahreszahlen erlaubt weiterhin `4321!`-Folgen —
-  dafür S8.
+- `(19|20)[0-9]{2}` = a four-digit year 1900–2099 anywhere in the password.
+- `NotLike("seasons")` is case-insensitive → `SOMMER2024!` fails twice:
+  year regex (case-agnostic) and season (ci).
+- Limitation: year numbers are banned, but `4321!`-style runs are not —
+  that is S8's job.
 
 ---
 
-### S10 — Firmenkontext (NIST: „context-specific words“)
+### S10 — Company context (NIST: "context-specific words")
 
-Firmenname, Produkte, Standorte — der Klassiker `MusterGmbH2024!`:
+Company name, products, locations — the classic `MusterGmbH2024!`:
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -609,16 +606,16 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:0000000a
 ```
 
-- Leertaste im Muster (`muster ag`) ist erlaubt — Regex matcht auf das
-  UTF-8-kodierte Passwort.
-- Die eigene Domäne als Muster: `CORP.LOCAL`-Kombis sterben sofort.
+- A space inside a pattern (`muster ag`) is fine — the regex matches against
+  the UTF-8-encoded password.
+- Your own domain as a pattern: `CORP.LOCAL` combos die instantly.
 
 ---
 
-### S11 — NIST-Stil: Minimal-Regel ohne Zeichenklassen
+### S11 — NIST style: minimal rule without character classes
 
-NIST 800-63B empfiehlt: Mindestlänge (8+, besser mehr), Blocklist, **keine**
-Kompositionsregeln. Umsetzung:
+NIST 800-63B recommends: minimum length (8+, better more), blocklist,
+**no** composition rules. Implementation:
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -628,17 +625,17 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:0000000a
 ```
 
-- Kein `RequireUpper/Lower/Digit/Special` — stattdessen Länge + Blacklist.
-  Passphrasen wie `blaues-Kaninchen-trinkt-Kaffee` sind ausdrücklich erwünscht.
-- Für Organisationen, die diese Philosophie teilen, ist das die wartungs-
-  ärmste Regel. Widerspricht klassischen Compliance-Vorgaben (ISO/DSGVO-Audit-
-  Checklisten verlangen oft Klassen) — deshalb S2 als „klassisch“ daneben.
+- No `RequireUpper/Lower/Digit/Special` — length + blocklist instead.
+  Passphrases like `blue-rabbit-drinks-coffee` are explicitly welcome.
+- For organizations sharing this philosophy this is the lowest-maintenance
+  rule. It contradicts classic compliance checklists (ISO/GDPR audits often
+  demand classes) — hence S2 alongside as the "classic" variant.
 
 ---
 
-### S12 — Anti-„Passwort1!“-Muster
+### S12 — Anti-"Password1!" patterns
 
-Das berüchtigte `Passwort1!` / `Sommer2024!`-Muster: Wort + Ziffern + `!`.
+The notorious `Password1!` / `Sommer2024!` pattern: word + digits + `!`.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -648,11 +645,11 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:0000000a
 ```
 
-- Regex `[a-zA-Z]+[0-9]+[^0-9A-Za-z]` = „Buchstabenfolge, dann Ziffern, dann
-  genau ein Nicht-Alphanumerisches“ — das Ende von `Passwort1!` erfüllt das.
-  `Lampe-Hafen-42!` auch — False Positive möglich! Daher nur als
-  **Zusatz-Prädikat** zu Länge/Blacklist einsetzen, nicht allein.
-- Schonungslos wirksamer ist die NotLike-Variante:
+- Regex `[a-zA-Z]+[0-9]+[^0-9A-Za-z]` = "a letter run, then digits, then
+  exactly one non-alphanumeric" — the ending of `Passwort1!` satisfies it.
+  `Lampe-Hafen-42!` does too — false positives possible! So use it only as
+  an **additional** predicate next to length/blocklist, never alone.
+- More ruthlessly effective is the NotLike variant:
 
 ```reg
 [HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\patterns\weakroot]
@@ -665,19 +662,19 @@ Windows Registry Editor Version 5.00
 "root7"="1q2w3e"
 ```
 
-  (dann `… AND NotLike("weakroot") AND NotLike("common")`).
+  (then `… AND NotLike("weakroot") AND NotLike("common")`).
 
-**Ehrliche Grenze:** Den Vergleich mit dem **alten** Passwort („nur das letzte
-Zeichen ändern“) kann der Dienst nicht leisten — das alte Passwort erreicht
-ihn nie. Increment-Muster wie `Sommer2023!`→`Sommer2024!` fängt man über
-S9 (Jahreszahlen) oder S10 (Wortschatz).
+**Honest limitation:** comparing against the **old** password ("only the
+last character changed") is impossible — the old password never reaches the
+service. Increment patterns like `Sommer2023!`→`Sommer2024!` are caught via
+S9 (year numbers) or S10 (vocabulary).
 
 ---
 
-### S13 — Passphrase-freundlich
+### S13 — Passphrase friendly
 
-Lange Passphrasen zulassen und aktiv fördern: 16+ Zeichen, keine
-Klassen-Zwänge, nur Name und Blacklist.
+Allow and actively encourage long passphrases: 16+ characters, no class
+requirements, only name and blocklist.
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -687,20 +684,21 @@ Windows Registry Editor Version 5.00
 "Weight"=dword:0000000a
 ```
 
-- Leerzeichen und Unicode sind von Haus aus erlaubt (UTF-16 aus AD, intern
-  UTF-8) — `Pferd trinkt Kaffee im Büro!` (31 Zeichen) ist ein starkes,
-  merkfähiges Passwort.
-- `NameNotIn("fullname")` verhindert `JohnDoe…`-Kombis mit dem Anzeigenamen.
-- AD-seitig darauf achten, dass `MaximumPasswordAge`/History die Passphrasen
-  nicht unverhältnismäßig bestrafen (NIST empfiehlt: Rotation nur bei
-  Kompromittverdacht).
+- Spaces and Unicode are allowed out of the box (UTF-16 from AD, UTF-8
+  internally) — `Pferd trinkt Kaffee im Büro!` (31 characters) is a strong,
+  memorable password.
+- `NameNotIn("fullname")` prevents `JohnDoe…` combinations with the display
+  name.
+- Watch AD-side `MaximumPasswordAge`/history so passphrases are not punished
+  disproportionately (NIST recommends: rotation only on evidence of
+  compromise).
 
 ---
 
-### S14 — Komplett-Beispiel „Muster GmbH“ (exportfertig)
+### S14 — Complete example "Muster GmbH" (ready to import)
 
-Ein vollständiges, konsistentes Regelwerk: Basis-Config, drei Policies,
-vier Regeln, drei Pattern-Gruppen. GUIDs/SIDs sind Platzhalter (Anhang A).
+A complete, consistent rule set: base config, three policies, four rules,
+three pattern groups. GUIDs/SIDs are placeholders (Appendix A).
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -764,259 +762,254 @@ Windows Registry Editor Version 5.00
 "root3"="geheim"
 ```
 
-Auswertungslogik dieses Werks (Max-Weight-Prinzip):
+Evaluation logic of this set (max-weight principle):
 
-| Konto | Winner | Anforderungen |
+| Account | Winner | Requirements |
 |---|---|---|
-| Domain-Admin (beliebige OU) | 03 (50) | 20 Zeichen + Klassen + 3 Blacklists |
-| Service-Konto in `OU=Service` (2222…) | 02 (30) | 24 Zeichen, ohne Leerzeichen, Blacklist |
-| Normaler User unter `Corp` | 04 (20) | 14 Zeichen, Blacklists, kein Accountname |
-| Normaler User in `OU=Deprecated` (6666…) | 01 (10) | nur Standard-Policy-Makros; liegt außerhalb der NOT-Ausnahme? Nein: 01 matcht **nicht** für Deprecated-Konten → wenn auch 04 nicht matcht (z. B. weil nur Blacklist-Basis), Winner = ∅ → Standard-AD |
+| Domain Admin (any OU) | 03 (50) | 20 chars + classes + 3 blacklists |
+| Service account in `OU=Service` (2222…) | 02 (30) | 24 chars, no spaces, blacklist |
+| Normal user under `Corp` | 04 (20) | 14 chars, blacklists, no account name |
+| Normal user in `OU=Deprecated` (6666…) | 01 (10) | only standard policy macros; wait — 01 does **not** match for Deprecated accounts (NOT). If 04 does not match either, Winner = ∅ → stock AD |
 
-Walkthrough `Sonne-Mond-Sterne7` (16 Zeichen, User unter Corp, kein Admin):
+Walkthrough `Sonne-Mond-Sterne7` (16 characters, user under Corp, no admin):
 
-- 01: AccountMatch ✓ (nicht Deprecated), Winner-Kandidat W=10
+- 01: AccountMatch ✓ (not Deprecated), winner candidate W=10
 - 02: OU=Service? ✗
-- 03: kein Admin ✗
-- 04: ✓, W=20 → **Winner**
-- Urteil: 14 Zeichen ✓, kein common/company ✓, Name ok ✓ → **ACCEPT**
+- 03: no admin ✗
+- 04: ✓, W=20 → **winner**
+- Verdict: 14 chars ✓, no common/company ✓, name ok ✓ → **ACCEPT**
 
-Walkthrough `MusterGmbH1!` (11 Zeichen, User unter Corp):
+Walkthrough `MusterGmbH1!` (11 characters, user under Corp):
 
 - Winner = 04 → `PwdMinLen(14)` FALSE → REJECT,
-  Event: `rejected by rule 04: PwdMinLen(14)` (und `NotLike(company)` als
-  zweite Hürde, falls länger).
+  event: `rejected by rule 04: PwdMinLen(14)` (and `NotLike(company)` as the
+  second hurdle, if longer).
 
 ---
 
-## 7. Sicherheit der Pipe-Verbindung
+## 7. Security of the pipe connection
 
-Der LSASS-Filter sendet Passwörter als Klartext über eine lokale Named Pipe an
-den Dienst. Das ist bewusst so gebaut — dieses Kapitel erklärt, warum das
-sicher ist, welche Grenzen es hat und welche Härtungen implementiert sind.
+The LSASS filter sends passwords as plaintext over a local named pipe to the
+service. That is deliberate — this chapter explains why it is secure, what
+its limits are, and which hardenings are implemented.
 
-### 7.1 Wie eine lokale Named Pipe funktioniert
+### 7.1 How a local named pipe works
 
-- `\\.\pipe\madeByDast\ADpassSvc` ist ein **Kernel-Objekt** im Objekt-
-  namensraum (`\Device\NamedPipe\…`), kein Netzwerk-Endpunkt.
-- `WriteFile` kopiert vom User-Buffer in **Kernel-Puffer** des Pipe-Objekts,
-  `ReadFile` von dort in den Empfänger-Buffer. Kein TCP-Loopback, kein
-  Socket, nichts, was ein Paket-Sniffer oder Netzwerk-Monitoring sieht.
-- **Zugriffskontrolle beim Handle-Open**: Jeder `CreateFile` auf die Pipe
-  durchläuft eine DACL-Prüfung. Unsere DACL:
-  `D:(A;;FA;;;SY)(A;;FA;;;BA)` — nur `SYSTEM` und `Administratoren` haben
-  Vollzugriff, alle anderen erhalten implizit `ACCESS_DENIED`. Die DLL
-  fail-opened dann (Standard-AD gilt).
-- **Remote-Zugriff ist möglich, aber derselbe Riegel**: Named Pipes sind über
-  SMB erreichbar (`\\dc\pipe\madeByDast\ADpassSvc`). Beim Remote-Connect
-  wird das Remote-Token gegen dieselbe DACL geprüft — Nicht-Administratoren
-  werden auch dort abgewiesen.
-- **Instanz-Semantik**: Pro Passwort-Prüfung wird eine frische Pipe-Instanz
-  geöffnet, genau eine Nachricht gesendet, das Verdict gelesen, die
-  Verbindung geschlossen. Es liegen keine Daten „auf der Leitung“ außer
-  während der Millisekunden des Aufrufs; alle Buffer werden nach Nutzung
-  genullt.
+- `\\.\pipe\madeByDast\ADpassSvc` is a **kernel object** in the object
+  manager namespace (`\Device\NamedPipe\…`), not a network endpoint.
+- `WriteFile` copies from the user buffer into the **kernel buffers** of the
+  pipe object; `ReadFile` copies from there into the receiver's buffer. No
+  TCP loopback, no socket, nothing a packet sniffer or network monitor sees.
+- **Access control at handle open**: every `CreateFile` on the pipe goes
+  through a DACL check. Our DACL: `D:(A;;FA;;;SY)(A;;FA;;;BA)` — only
+  `SYSTEM` and `Administrators` have full access; everyone else is
+  implicitly denied. The DLL fails open then (stock AD applies).
+- **Remote access exists, same lock**: named pipes are reachable over SMB
+  (`\\dc\pipe\madeByDast\ADpassSvc`). On a remote connect the remote token
+  is checked against the same DACL — non-administrators are denied there
+  too.
+- **Instance semantics**: one fresh pipe instance per password check,
+  exactly one message sent, verdict read, connection closed. No data sits
+  "on the wire" outside the milliseconds of the call; all buffers are
+  zeroed after use.
 
-### 7.2 Threat-Modell
+### 7.2 Threat model
 
-| Angreifer | Kann … | Ergebnis | Bewertung |
+| Attacker | Can … | Result | Assessment |
 |---|---|---|---|
-| Lokaler Nicht-Admin-Prozess | `CreateFile` auf die Pipe | `ACCESS_DENIED` → DLL fail-opened (TRUE) | kein Zugriff auf Daten |
-| Remote-Nicht-Admin (SMB) | Pipe über Netz öffnen | `ACCESS_DENIED` | kein Zugriff |
-| Bösartiger SYSTEM/Admin-Prozess | Pipe connecten und Frames mitlesen; LSASS-Speicher lesen | sähe Klartext **oder** direkt LSASS-Inhalt | auf einem DC bereits „game over“: derselbe Angreifer kann LSASS dumpen, Treiber laden, AD-Datenbank exfiltrieren |
-| Kernel-Angreifer | alles lesen | alles | game over, nicht adresierbar |
-| Pipe-Squatting vor Dienststart | gleichnamige Pipe anlegen | DLL schriebe in falsche Pipe | **abgewehrt**: `FILE_FLAG_FIRST_PIPE_INSTANCE` im Dienst + Server-Identitätsprüfung in der DLL (7.3) |
+| Local non-admin process | `CreateFile` on the pipe | `ACCESS_DENIED` → DLL fails open (TRUE) | no access to data |
+| Remote non-admin (SMB) | open the pipe over the network | `ACCESS_DENIED` | no access |
+| Malicious SYSTEM/admin process | connect to the pipe and read frames; read LSASS memory | would see plaintext **or** LSASS content directly | on a DC already "game over": the same attacker can dump LSASS, load drivers, exfiltrate the AD database |
+| Kernel attacker | read everything | everything | game over, not addressable |
+| Pipe squatting before service start | create a same-named pipe | DLL would write to the wrong pipe | **defended**: `FILE_FLAG_FIRST_PIPE_INSTANCE` in the service + server identity check in the DLL (7.3) |
 
-Der entscheidende Punkt: **Das Passwort liegt während des
-`PasswordFilter`-Callbacks ohnehin im Klartext in LSASS.** Das ist die von
-Microsoft vorgesehene Architektur *jedes* Password-Filters. Verschlüsselung
-auf der Pipe würde nur Angreifer schützen, die Kernel-Puffer lesen können,
-aber nicht LSASS — ein praktisch nicht existierender Zwischenzustand. Die
-DACL ist die echte Zugriffsgrenze.
+The decisive point: **during the `PasswordFilter` callback the password is
+in plaintext inside LSASS anyway.** That is the architecture Microsoft
+designed for *every* password filter. Encrypting the pipe would only protect
+against attackers who can read kernel buffers but not LSASS — a practically
+non-existent intermediate state. The DACL is the real access boundary.
 
-### 7.3 Implementierte Härtungen
+### 7.3 Implemented hardenings
 
-1. **Anti-Squatting (Dienst)**: Die erste Pipe-Instanz wird mit
-   `FILE_FLAG_FIRST_PIPE_INSTANCE` angelegt. Existiert der Name bereits
-   (Impostor vor Dienststart), schlägt die Erzeugung fehl, der Dienst
-   verweigert das Binden und schreibt einen Error-Event — er sendet
-   niemals in eine fremde Pipe. (Der Flag gilt pro Namen und wird deshalb
-   nur für die erste Instanz gesetzt; danach schützt die Exklusivität des
-   Namens selbst.)
-2. **Server-Identitätsprüfung (DLL)**: Nach dem Connect prüft die DLL mit
-   `GetNamedPipeServerProcessId` + `QueryFullProcessImageNameW`, dass der
-   Pipe-Server wirklich `adpasssvc.exe` ist. Jeder Fehler (falscher Name,
-   API-Fail, `OpenProcess` verweigert) → Verbindung wird **vor dem Senden**
-   geschlossen → Fail-open. Testbar ohne DC:
-   `harness mockserver` (Impostor-Pipe) + `harness dll …` → DLL darf nichts senden.
+1. **Anti-squatting (service)**: the first pipe instance is created with
+   `FILE_FLAG_FIRST_PIPE_INSTANCE`. If the name already exists (impostor
+   before service start), creation fails, the service refuses to bind and
+   logs an error event — it never sends into a foreign pipe. (The flag is
+   per name and therefore only used for the first instance; afterwards the
+   exclusivity of the name itself protects it.)
+2. **Server identity check (DLL)**: after connecting, the DLL verifies with
+   `GetNamedPipeServerProcessId` + `QueryFullProcessImageNameW` that the
+   pipe server really is `adpasssvc.exe`. Any failure (wrong name, API
+   failure, `OpenProcess` denied) → the connection is **closed before
+   sending** → fail-open. Testable without a DC: `harness mockserver`
+   (impostor pipe) + `harness dll …` → the DLL must not send anything.
 
-### 7.4 Betrachtete und verworfene Härtungen
+### 7.4 Considered and rejected hardenings
 
-- **Server-PID-Check war originally Teil der Verschlüsselungsdebatte** und
-  wurde als Kompromiss implementiert (siehe oben) — geringe DLL-Komplexität,
-  messbarer Nutzen.
-- **Verschlüsselung der Pipe** (AES-GCM mit Session-Key-Handshake): bewusst
-  verworfen — siehe Anhang F. Hauptgründe: lsass-inherent Klartext (7.2),
-  DLL-Komplexitätsrisiko, Key-Management.
-- **GetNamedPipeServerProcessId-Prüfung „in jedem Proxy“** etc. bleiben
-  unnötig, da die DACL die Zugriffsentscheidung trifft.
+- **Pipe encryption** (AES-GCM with a session-key handshake): deliberately
+  rejected — see Appendix F. Main reasons: LSASS-inherent plaintext (7.2),
+  DLL complexity risk, key management.
+- Additional proxy-side checks remain unnecessary because the DACL makes
+  the access decision.
 
-## Anhang A: objectSID / objectGUID ermitteln
+---
 
-Auf einem Verwaltungssystem mit RSAT (Modul `ActiveDirectory`):
+## Appendix A: obtaining objectSID / objectGUID
+
+On a management system with RSAT (`ActiveDirectory` module):
 
 ```powershell
 Import-Module ActiveDirectory
 
-# objectSID einer Gruppe (fuer IsMemberOf)
+# objectSID of a group (for IsMemberOf)
 (Get-ADGroup "GRP-DomainAdmins").ObjectSID.Value
 
-# objectGUID einer OU (fuer IsLocatedIn/Below) - imRegistry-Format {…}
+# objectGUID of an OU (for IsLocatedIn/Below) - in registry format {…}
 $g = (Get-ADOrganizationalUnit -Identity "OU=IT,OU=Corp,DC=corp,DC=local").ObjectGUID
 "{$($g.ToString())}"
 
-# objectSID eines Benutzers (fuer direkte Konto-Regeln, falls noetig)
+# objectSID of a user (for direct account rules, if ever needed)
 (Get-ADUser jdoe).ObjectSID.Value
 ```
 
-Die GUID ohne geschweifte Klammern funktioniert auch; im Registry-Wert sind
-beide Formen OK (Vergleich ist case-insensitive).
+The GUID without curly braces also works; both forms are fine in registry
+values (the comparison is case-insensitive).
 
-## Anhang B: harness-Cheatsheet
+## Appendix B: harness cheat sheet
 
-    harness selftest                              alle eingebauten Tests
-    harness rule "<condition>"                    Syntax pruefen
-    harness regex "<pattern>" "<string>" [nocase] Regex einzeln testen
+    harness selftest                              all built-in tests
+    harness rule "<condition>"                    check syntax
+    harness regex "<pattern>" "<string>" [nocase] test the regex alone
     harness eval "<condition>" --dn <DN> --groups <S1,S2> --pwd <P>
                               [--account A] [--fullname F]
                               [--guidmap G=DN;…] [--patterns G:rx=Name;…]
-                              Bedingung gegen synthetische Daten auswerten
-    harness validate <account> <fullname> <pwd> [set|change]   Pipe-Test (Dienst laeuft)
-    harness dll <account> <fullname> <pwd> [set|change] [--dll P]  LSASS-Mock
-    harness stop                                  Stop-Token senden
+                              evaluate a condition against synthetic data
+    harness validate <account> <fullname> <pwd> [set|change]   pipe test (service running)
+    harness dll <account> <fullname> <pwd> [set|change] [--dll P]  LSASS mock
+    harness stop                                  send the stop token
+    harness mockserver                            impostor pipe (verify DLL defense)
 
-Beispiel zu S14 (User-Konto, zu kurzes Passwort):
+Example for S14 (user account, too-short password):
 
     harness eval "NOT IsMemberOf(\"S-1-5-21-1004166342-1234567890-987654321-512\") AND PwdMinLen(14) AND NotLike(\"common\") AND NotLike(\"company\")" --dn "CN=x,OU=Users,OU=Corp,DC=corp,DC=local" --pwd "MusterGmbH1!" --guidmap "{33333333-3333-3333-3333-333333333333}=OU=Corp,DC=corp,DC=local" --patterns "common:123=seq;company:mustergmbh=firma"
 
-## Anhang C: Event-Log-Referenz
+## Appendix C: event log reference
 
-Quelle: `ADpassSvc`, Protokoll: *Anwendung/Application*. Der Dienst registriert
-seine Quelle selbst beim Start (EventMessageFile = Dienst-EXE).
+Source: `ADpassSvc`, log: *Application*. The service registers its source
+itself at startup (EventMessageFile = service EXE).
 
-| Ereignis-ID | Symbol | Typ | Format |
+| Event ID | Symbol | Type | Format |
 |---|---|---|---|
-| 0x40000101 | ADP_MSG_STARTED | Information | Dienst gestartet |
-| 0x40000102 | ADP_MSG_STOPPED | Information | Dienst gestoppt |
-| 0x80000103 | ADP_MSG_REJECT | Warnung | `Password for account %1 rejected by rule %2: %3` |
-| 0x80000104 | ADP_MSG_RULE_SKIP | Warnung | `Rule %1 skipped: %2` (Parsefehler, fehlende Policy) |
-| 0x80000105 | ADP_MSG_WEIGHT_TIE | Warnung | `… equal weight …` |
-| 0xC0000106 | ADP_MSG_INTERNAL | Fehler | interner Fehler (z. B. LDAP/SAM) — Passwort wird in dem Fall akzeptiert |
-| 0x80000107 | ADP_MSG_PATTERNS | Warnung | Regex-Fehler in patterns\ (Gruppe + Wertname) |
-| 0x80000108 | ADP_MSG_CACHE | Warnung | Cache-Probleme |
+| 0x40000101 | ADP_MSG_STARTED | Information | service started |
+| 0x40000102 | ADP_MSG_STOPPED | Information | service stopped |
+| 0x80000103 | ADP_MSG_REJECT | Warning | `Password for account %1 rejected by rule %2: %3` |
+| 0x80000104 | ADP_MSG_RULE_SKIP | Warning | `Rule %1 skipped: %2` (parse error, missing policy) |
+| 0x80000105 | ADP_MSG_WEIGHT_TIE | Warning | `… equal weight …` |
+| 0xC0000106 | ADP_MSG_INTERNAL | Error | internal error (e.g. LDAP/SAM) — the password is accepted in that case |
+| 0x80000107 | ADP_MSG_PATTERNS | Warning | regex error in patterns\ (group + value name) |
+| 0x80000108 | ADP_MSG_CACHE | Warning | cache problems |
 
-**Kein Event enthält Passwortinhalte.** Rejects nennen Konto, Regel-ID und das
-fehlgeschlagene Prädikat (z. B. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).
+**No event contains password content.** Rejects name account, rule ID and
+the failed predicate (e.g. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).
 
-## Anhang D: Troubleshooting
+## Appendix D: troubleshooting
 
-**Regel greift nicht** — Checkliste:
+**Rule does not apply** — checklist:
 
-1. `harness rule "<condition>"` → Syntax OK? (Escaping doppelt prüfen: .reg vs. DSL!)
-2. Ist die Regel auf **jedem beschreibbaren DC** importiert? Registry repliziert nicht.
-3. Weight tatsächlich höher als konkurrierende Regeln? (`echo %ERRORLEVEL%`…)
-   besser: Event-Log auf WEIGHT_TIE/REJECT prüfen — die nennen die Winner-Regel.
-4. GUID korrekt? `Cache\Ou\<guid>\Dn` ansehen — steht dort der erwartete DN?
-5. Token: Service-Konten landen oft in einer OU, die ein anderes Rules-Subkey
-   matcht (Max-Weight-Prinzip!) — mit `harness eval` die Selektion nachstellen.
+1. `harness rule "<condition>"` → syntax OK? (Check the double escaping: .reg vs. DSL!)
+2. Is the rule imported on **every writable DC**? The registry does not replicate.
+3. Weight really higher than competing rules? Better: check the event log
+   for WEIGHT_TIE/REJECT — they name the winning rule.
+4. GUID correct? Look at `Cache\Ou\<guid>\Dn` — is the expected DN there?
+5. Tokens: service accounts often land in an OU matched by a different
+   Rules subkey (max-weight principle!) — replicate the selection with
+   `harness eval`.
 
-**Dienst antwortet nicht / Passwörter werden einfach akzeptiert:**
+**Service not answering / passwords simply accepted:**
 
-1. `sc query ADpassSvc`, Event-Log STARTED vorhanden?
-2. Pipe existiert? `[System.IO.Directory]::GetFiles("\\.\pipe\") | Select-String ADpass`
-3. Mock aus **nicht-elevierter** Shell → Pipe-DACL (SYSTEM/Admins) lehnt ab →
-   DLL fail-opened → immer TRUE. Elevated testen!
-4. `harness validate …` direkt: zeigt Verdict oder Transportfehler.
+1. `sc query ADpassSvc`, STARTED event present?
+2. Pipe exists? `[System.IO.Directory]::GetFiles("\\.\pipe\") | Select-String ADpass`
+3. Mock from a **non-elevated** shell → pipe DACL (SYSTEM/Admins) refuses →
+   DLL fails open → always TRUE. Test elevated!
+4. `harness validate …` directly: shows the verdict or a transport error.
 
-**LSASS lädt die DLL nicht nach Reboot:**
+**LSASS does not load the DLL after reboot:**
 
-1. `pwdfilter` exakt so in `Notification Packages` (ohne Pfad, ohne `.dll`,
-   REG_MULTI_SZ, vorhandene Einträge nicht löschen!)
-2. Architektur x64? Datei in `C:\Windows\System32`?
-3. Exporte vorhanden? `dumpbin /EXPORTS pwdfilter.dll` bzw. `harness dll …`
+1. `pwdfilter` exactly like that in `Notification Packages` (no path, no
+   `.dll`, REG_MULTI_SZ, do not remove existing entries!)
+2. Architecture x64? File in `C:\Windows\System32`?
+3. Exports present? `dumpbin /EXPORTS pwdfilter.dll` or `harness dll …`
 
-**Gleichgewichtige Regeln:** Warn-Event 0x80000105 — eindeutige Weights
-vergeben (32 Bit Platz).
+**Equal-weight rules:** warning event 0x80000105 — assign unique weights
+(32 bits of space).
 
-## Anhang F: Verschlüsselung — betrachtet und verworfen
+## Appendix E: security model and limitations
 
-Während der Entwicklung wurde diskutiert, den Pipe-Datenstrom zu verschlüsseln.
-Entscheidung: **bewusst verworfen**. Diese Skizze bleibt erhalten, falls sich
-die Risikobewertung ändert.
+The detailed pipe security analysis is in chapter 7. Additionally:
 
-### F.1 Warum Klartext auf der Pipe akzeptabel ist
+- **Fail-open everywhere**: service down, timeout, parse error, LDAP error →
+  stock AD complexity. A configuration error can never lock anyone out, but
+  also never make things stricter — monitoring the warning events is mandatory.
+- **Plaintext**: the password travels LSASS → DLL → pipe (DACL: SYSTEM +
+  Administrators only) → RAM of the service. No disk, no network, no log.
+  Buffers are zeroed.
+- **Tokens/SIDs instead of names**: rules reference objectSID/objectGUID —
+  renaming and moving within the domain is harmless.
+- **ADMT/cross-domain**: migration creates a new SID/GUID → review the rules.
+- **New accounts**: shortly after creation `tokenGroups` may still show only
+  the default groups — the first password set may yield a lower policy result.
+- **Old password unknown**: increment patterns ("just bump the year") are
+  not detectable by definition — only via pattern classes (S9/S10).
+- **Registry does not replicate**: Rules/Policies/Patterns must be maintained
+  on every writable DC (GPO registry preferences recommended).
 
-Kurzform von Kapitel 7: Die DACL ist die Zugriffsgrenze; wer die Pipe lesen
-kann, kann auch LSASS lesen — und dort liegt das Passwort für den Callback
-ohnehin im Klartext. Verschlüsselung verschiebt keine Grenze, die jemand
-wirklich überschreiten könnte, ohne bereits „game over“ zu sein.
+## Appendix F: encryption — considered and rejected
 
-### F.2 Verworfener Entwurf: Key per DLL-Export
+During development, encrypting the pipe data stream was discussed.
+Decision: **deliberately rejected**. This sketch is kept in case the risk
+assessment ever changes.
 
-Idee: Der Dienst lädt bei Start die DLL und ruft einen Export auf, der einen
-frischen AES-Schlüssel übergibt. **Funktioniert prinzipbedingt nicht:**
+### F.1 Why plaintext on the pipe is acceptable
 
-- DLL-Globalvariablen sind **pro Prozess**: Der Dienst bewaffnet damit seine
-  eigene DLL-Kopie — die Kopie in LSASS bleibt schlüssellos.
-- Jeder Export ist von jedem Prozess aufrufbar, der die DLL lädt: Ein
-  Angreifer könnte `SetKey` mit eigenem Schlüssel vor dem Dienst aufrufen
-  (Race beim Boot) → DoS/Fail-open, oder mit Shared Memory
-  (`#pragma data_seg(".shared")`, teilt Variablen über **alle** DLL-Instanzen)
-  den Schlüssel zwar auch in LSASS platzieren — aber dann liest **jeder**
-  Prozess, der die System32-DLL lädt, dieselbe Section → Schlüssel exponiert.
+Short form of chapter 7: the DACL is the access boundary; whoever can read
+the pipe can also read LSASS — and the password sits in plaintext inside
+LSASS for the callback anyway. Encryption moves no boundary that anyone
+could cross without already being "game over".
 
-### F.3 Der korrekte Entwurf (falls je benötigt): Session-Key-Handshake
+### F.2 Rejected design: key via DLL export
 
-Nutzt das bestehende Ein-Verbindung-pro-Prüfung-Design:
+Idea: the service loads the DLL at startup and calls an export handing it a
+fresh AES key. **Does not work on principle:**
+
+- DLL globals are **per process**: the service would arm its own DLL copy —
+  the copy inside LSASS stays keyless.
+- Every export is callable by any process that loads the DLL: an attacker
+  could call `SetKey` with their own key before the service does (boot race)
+  → DoS/fail-open; or with shared memory (`#pragma data_seg(".shared")`,
+  which shares variables across **all** DLL instances) place the key into
+  LSASS too — but then **every** process loading the System32 DLL reads the
+  same section → key exposed.
+
+### F.3 The correct design (if ever needed): session-key handshake
+
+Uses the existing one-connection-per-check design:
 
 ```
 DLL (LSASS)                                Service
   CreateFile (DACL)                 ->     ConnectNamedPipe
   MSG_HELLO  {protoVer}             ->
-                                    <-     MSG_SESSIONKEY {aes256-key}  (frisch, BCryptGenRandom)
-  MSG_VALIDATE  Payload AES-GCM     ->     (Header bleibt Klartext wegen Framing,
-  Verdict AES-GCM                   <-      Flag ADPASS_FLAG_ENCRYPTED, GCM-Tag im Frame)
-  Disconnect — Schlüssel genullt
+                                    <-     MSG_SESSIONKEY {aes256-key}  (fresh, BCryptGenRandom)
+  MSG_VALIDATE  payload AES-GCM     ->     (header stays plaintext for framing,
+  verdict AES-GCM                   <-      flag ADPASS_FLAG_ENCRYPTED, GCM tag in the frame)
+  Disconnect — key zeroed
 ```
 
-- Kein persistenter Schlüssel im LSASS-Speicher (nur ms pro Aufruf)
-- Kein neuer DLL-Export (keine neue aufrufbare Angriffsfläche)
-- Einmal-Key pro Verbindung → Nonce-Wiederverwendung ausgeschlossen
-- Fehlverhalten bleibt Fail-open; Protokollversion im HELLO verhandelt;
-  Legacy-DLL erzeugt Warn-Event im Dienst
-- Konfigurationsschalter `RequireEncryption` (Default an) für
-  Migrationsfenster
+- No persistent key in LSASS memory (only ms per call)
+- No new DLL export (no new callable attack surface)
+- One-time key per connection → nonce reuse impossible
+- Failure behavior stays fail-open; protocol version negotiated in HELLO;
+  a legacy DLL produces a warning event in the service
+- Config switch `RequireEncryption` (default on) for migration windows
 
-Aufwand geschätzt: ~150 Zeilen DLL + ~150 Zeilen Dienst + Protokoll v2.
-Nicht umgesetzt wegen F.1.
-
-Die detaillierte Pipe-Sicherheitsanalyse steht in Kapitel 7. Ergänzend:
-
-
-
-- **Fail-open überall**: Dienst aus, Timeout, Parsefehler, LDAP-Fehler →
-  Standard-AD-Komplexität. Ein Konfigurationsfehler kann niemanden aussperren,
-  aber auch nicht härter machen — Monitoring der Warn-Events ist Pflicht.
-- **Klartext**: Das Passwort wandert LSASS → DLL → Pipe (DACL: nur SYSTEM +
-  Administratoren) → RAM des Dienstes. Keine Platte, kein Netz, kein Log.
-  Buffers werden genullt.
-- **Tokens/SIDs statt Namen**: Regeln referenzieren objectSID/objectGUID —
-  Umbenennen und Verschieben innerhalb der Domäne sind unschädlich.
-- **ADMT/Cross-Domain**: Migration erzeugt neue SID/GUID → Regeln prüfen.
-- **Neue Konten**: Kurz nach der Erstellung kann `tokenGroups` noch nur die
-  Default-Gruppen zeigen (lokale DB ist konsistent, aber Gruppen-Pflege kann
-  nachlaufen) — erste Passwortsetzung ggf. mit niedrigerem Policy-Ergebnis.
-- **Altes Passwort unbekannt**: Inkrement-Muster („nur Jahreszahl hochzählen“)
-  sind nicht per Definition erkennbar — nur über Muster-Klassen (S9/S10).
-- **Registrierung nicht repliziert**: Rules/Policies/Patterns müssen auf jedem
-  beschreibbaren DC gepflegt werden (GPO-Registry-Preferences empfehlen sich).
+Estimated effort: ~150 lines DLL + ~150 lines service + protocol v2.
+Not implemented because of F.1.
