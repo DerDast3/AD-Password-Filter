@@ -65,6 +65,9 @@ build_vs2022.bat        &rem Windows: auto-locates VS2022 (x64), MSVC + /MT
 make all                &rem Linux cross build (mingw-w64 x86_64)
 ```
 
+Quick interactive test without installing anything (on Windows):
+`ADpassSvc.exe RUN` runs the service on the console.
+
 Deploy (condensed — full details in [INSTALL.md](INSTALL.md)):
 
 1. copy `pwdfilter.dll` to `C:\Windows\System32`

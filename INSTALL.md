@@ -96,6 +96,18 @@ e.g.  HKLM\...\patterns\common\kbd-row  = "qwertz"
       HKLM\...\patterns\common\digits   = "123"
 ```
 
+## Quick interactive start (no service installation)
+
+For quick tests the service can run directly on the console:
+
+    ADpassSvc.exe RUN
+
+(same as `--console`): prints the pipe name and the current stop token,
+Ctrl+C stops it. `ADpassSvc.exe --help` lists the modes. Everything else
+(service start, mock tests) works as described below — `harness dll ...`
+connects to the pipe regardless of whether the service was installed as a
+service or started with RUN.
+
 ## Testing without a DC
 
     harness.exe rule "(IsMemberOf(\"S-1-5-32-544\") AND PwdMinLen(8))"

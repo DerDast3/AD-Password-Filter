@@ -755,15 +755,25 @@ int wmain(int argc, wchar_t **argv)
 {
     SERVICE_TABLE_ENTRYW table[2];
 
-    if (argc > 1 && wcscmp(argv[1], L"--console") == 0)
-        return console_run();
+    if (argc > 1) {
+        if (wcscmp(argv[1], L"--console") == 0 || _wcsicmp(argv[1], L"RUN") == 0)
+            return console_run();
+        if (_wcsicmp(argv[1], L"--help") == 0 || wcscmp(argv[1], L"/?") == 0) {
+            wprintf(L"madeByDast ADpassSvc\n");
+            wprintf(L"  ADpassSvc.exe            run as a service (started via SCM, e.g. sc start ADpassSvc)\n");
+            wprintf(L"  ADpassSvc.exe RUN        run interactively on this console (Ctrl+C stops)\n");
+            wprintf(L"  ADpassSvc.exe --help     this help\n");
+            return 0;
+        }
+    }
 
     memset(table, 0, sizeof(table));
     table[0].lpServiceName = ADP_SERVICE_NAME;
     table[0].lpServiceProc = service_main;
     if (!StartServiceCtrlDispatcherW(table)) {
         if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) {
-            wprintf(L"Run as service (sc start ADpassSvc) or with --console.\n");
+            wprintf(L"Not started by the service control manager.\n");
+            wprintf(L"Run as a service (sc start ADpassSvc) or interactively with: ADpassSvc.exe RUN\n");
             return 1;
         }
         return 1;
