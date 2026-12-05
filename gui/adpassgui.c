@@ -2019,8 +2019,6 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
     INITCOMMONCONTROLSEX icc;
     MSG loopmsg;
     HWND mainwnd;
-    RECT wr;
-    (void)0;
 
     (void)hPrev;
     (void)cmdLine;

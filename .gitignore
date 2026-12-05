@@ -13,3 +13,4 @@ harness_host
 resume
 Release/
 tmp/
+mybuild.log
