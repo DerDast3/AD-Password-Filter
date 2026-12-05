@@ -176,7 +176,7 @@ RESP=$(curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: applicatio
        "$API/releases" -d "$BODY" | mask)
 REL_ID=$(printf '%s' "$RESP" | jq -r '.id // empty')
 if [ -z "$REL_ID" ]; then
-  MSG=$(printf '%s' "$RESP" | jq -r '.message // "unbekannter Fehler"')
+  MSG=$(printf '%s' "$RESP" | jq -r '.message // "unknown error"')
   if printf '%s' "$RESP" | grep -q "already_exists"; then
     echo "Release $TAG already exists - using it."
     RESP=$(curl -sS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
