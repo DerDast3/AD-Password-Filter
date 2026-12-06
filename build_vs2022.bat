@@ -49,7 +49,7 @@ cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\v
 if errorlevel 1 exit /b 1
 
 echo [3/6] build\ADpassSvc.exe
-cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib
+cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib
 if errorlevel 1 exit /b 1
 
 echo [4/6] build\harness.exe
@@ -57,7 +57,7 @@ cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rul
 if errorlevel 1 exit /b 1
 
 echo [5/6] build\ADpassGui.exe
-cl %FLAGS% /MT gui\adpassgui.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib
+cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib
 if errorlevel 1 exit /b 1
 
 echo [6/6] selftest

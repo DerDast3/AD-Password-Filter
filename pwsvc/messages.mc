@@ -59,3 +59,9 @@ SymbolicName=ADP_MSG_KNOWNGROUPS
 Language=English
 Known group aliases reloaded: %1
 .
+
+MessageId=0x010A Severity=Informational
+SymbolicName=ADP_MSG_KNOWNOU
+Language=English
+Known OU mappings reloaded: %1
+.

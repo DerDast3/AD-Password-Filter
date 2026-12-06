@@ -17,6 +17,7 @@
 #include "adquery.h"
 #include "cache.h"
 #include "knowngroups.h"
+#include "knownou.h"
 #include "patterns.h"
 #include "rules.h"
 #include "events.h"
@@ -37,6 +38,8 @@ static HANDLE g_connect_event = NULL;
 static HANDLE g_slots = NULL;
 static char g_stop_token[ADPASS_STOP_TOKEN_CHARS + 1];
 static adp_rule *g_rules = NULL;
+
+static int dbg_enabled(void);
 static adp_pattern_set *g_patterns = NULL;
 static DWORD g_patterns_stamp = 0;
 static CRITICAL_SECTION g_rules_lock;
@@ -84,8 +87,10 @@ static void load_rules(void)
     adp_rules_free(g_rules);
     g_rules = NULL;
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_CONFIG_KEY L"\\Rules", 0, KEY_READ, &root) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_CONFIG_KEY L"\\Rules", 0, KEY_READ, &root) != ERROR_SUCCESS) {
+        if (dbg_enabled()) fprintf(stderr, "[dbg] load_rules: no Rules key\n");
         return;
+    }
     while (idx < ADP_MAX_RULES) {
         name_len = 16;
         if (RegEnumKeyExW(root, idx, name, &name_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
@@ -120,6 +125,7 @@ static void load_rules(void)
             wpol[size / sizeof(wchar_t)] = 0;
         }
         RegCloseKey(rk);
+        { size_t ci; for (ci = 0; ci < wcslen(name) && ci < sizeof(id) - 1; ci++) id[ci] = (char)(name[ci] & 0xFF); id[ci] = 0; }
 
         {
             size_t i, n = wcslen(wcond);
@@ -172,11 +178,11 @@ static void load_rules(void)
                     wchar_t msg[256];
                     _snwprintf(msg, 256, L"rule %s references missing policy '%s'", name, wpol);
                     adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_RULE_SKIP, name, msg, NULL);
+                    if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: missing policy '%ls'\n", id, wpol);
                 }
                 RegCloseKey(pk);
             }
         }
-        { size_t ci; for (ci = 0; ci < wcslen(name) && ci < sizeof(id) - 1; ci++) id[ci] = (char)(name[ci] & 0xFF); id[ci] = 0; }
         {
             char perr[128];
             adp_node *ast = adp_parse_condition(full, perr, sizeof(perr));
@@ -187,15 +193,25 @@ static void load_rules(void)
                     werr[i] = (wchar_t)(unsigned char)perr[i];
                 werr[i] = 0;
                 adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_RULE_SKIP, name, werr, NULL);
+                if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: %s\n", id, perr);
                 continue;
             }
             if (adp_rules_add(&g_rules, id, weight, ast) != 0) {
                 adp_node_free(ast);
+                if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: out of memory\n", id);
                 continue;
             }
+            if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s loaded (weight=%lu)\n", id, (unsigned long)weight);
         }
     }
     RegCloseKey(root);
+    if (dbg_enabled()) {
+        const adp_rule *r;
+        int n = 0;
+        for (r = g_rules; r; r = r->next)
+            n++;
+        fprintf(stderr, "[dbg] load_rules: %d rule(s) active\n", n);
+    }
 }
 
 static void reload_patterns_if_changed(void)
@@ -275,8 +291,15 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
     ctx.notlike = cb_notlike;
 
     EnterCriticalSection(&g_rules_lock);
-    if (kg_maybe_reload())
-        load_rules();
+    {
+        int kg = kg_maybe_reload();
+        int ou = ou_maybe_reload();
+        if ((kg | ou) && dbg_enabled())
+            fprintf(stderr, "[dbg] live reload: knowngroups=%s knownou=%s -> reparsing rules\n",
+                    kg ? "changed" : "same", ou ? "changed" : "same");
+        if (kg | ou)
+            load_rules();
+    }
 
     rule = adp_rule_select(g_rules, &ctx);
     if (rule && adp_rule_evaluate(rule, &ctx) == 0) {
@@ -862,6 +885,12 @@ static int kg_resolve_alias_wrapper(void *user, const char *alias, adp_sid *out)
     return kg_resolve_alias(alias, out);
 }
 
+static int ou_resolve_wrapper(void *user, const char *name, const char **guid_out)
+{
+    (void)user;
+    return ou_resolve(name, guid_out);
+}
+
 static int service_init(void)
 {
     adp_events_init();
@@ -872,13 +901,16 @@ static int service_init(void)
 
     adp_cache_init(g_cache_refresh_sec);
     kg_init();
+    ou_init();
     g_patterns_stamp = adp_patterns_stamp();
     g_patterns = adp_patterns_load();
     InitializeCriticalSection(&g_rules_lock);
     g_rules_lock_init = 1;
     adp_set_group_alias_resolver(kg_resolve_alias_wrapper, NULL);
+    adp_set_guid_resolver(ou_resolve_wrapper, NULL);
     load_rules();
     generate_stop_token();
+    if (dbg_enabled()) fprintf(stderr, "[dbg] stop token: %s\n", g_stop_token);
 
     g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     g_connect_event = CreateEventW(NULL, TRUE, FALSE, NULL);

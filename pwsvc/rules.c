@@ -206,6 +206,15 @@ void adp_set_group_alias_resolver(int (*fn)(void *user, const char *alias, adp_s
     g_group_alias_user = user;
 }
 
+static int (*g_guid_resolver)(void *user, const char *name, const char **guid_out) = NULL;
+static void *g_guid_resolver_user = NULL;
+
+void adp_set_guid_resolver(int (*fn)(void *user, const char *name, const char **guid_out), void *user)
+{
+    g_guid_resolver = fn;
+    g_guid_resolver_user = user;
+}
+
 static adp_node *p_expr(P *p);
 
 static adp_node *p_primary(P *p)
@@ -308,11 +317,37 @@ static adp_node *p_primary(P *p)
         int k = 0;
         while (s[k] == ' ')
             k++;
-        if (!((s[k] == '{' || (s[k] >= '0' && s[k] <= '9')) && strlen(s + k) >= 8)) {
-            snprintf(p->err, sizeof(p->err), "invalid GUID '%.40s' at position %d", n->str, p->tok.pos);
-            p->failed = 1;
-            adp_node_free(n);
-            return NULL;
+        if (adp_guid_valid(s + k)) {
+            if (k > 0) {
+                char *t = strdup(s + k);
+                if (!t) {
+                    perr(p, "out of memory");
+                    adp_node_free(n);
+                    return NULL;
+                }
+                free(n->str);
+                n->str = t;
+            }
+            break;
+        }
+        {
+            const char *guid = NULL;
+            if (g_guid_resolver &&
+                g_guid_resolver(g_guid_resolver_user, n->str, &guid) == 0 && guid) {
+                free(n->str);
+                n->str = strdup(guid);
+                if (!n->str) {
+                    perr(p, "out of memory");
+                    adp_node_free(n);
+                    return NULL;
+                }
+            } else {
+                snprintf(p->err, sizeof(p->err),
+                         "invalid GUID or unknown OU name '%.40s' at position %d", n->str, p->tok.pos);
+                p->failed = 1;
+                adp_node_free(n);
+                return NULL;
+            }
         }
         break;
     }

@@ -16,6 +16,7 @@
 
 #include "resource.h"
 #include "dialogscale.h"
+#include "adbrowse.h"
 #include "../common/util.h"
 #include "../common/sids.h"
 #include "../common/rex.h"
@@ -33,6 +34,7 @@
 #define APP_REG_POLICIES L"SOFTWARE\\madeByDast\\ADpassSvc\\Policies"
 #define APP_REG_PATTERNS L"SOFTWARE\\madeByDast\\ADpassSvc\\patterns"
 #define APP_REG_KG L"SOFTWARE\\madeByDast\\ADpassSvc\\KnownGroups"
+#define APP_REG_KNOWNOU L"SOFTWARE\\madeByDast\\ADpassSvc\\KnownOUs"
 #define APP_REG_CACHE L"SOFTWARE\\madeByDast\\ADpassSvc\\Cache"
 
 #define MAX_RULES 256
@@ -40,7 +42,8 @@
 #define MAX_PATGROUPS 32
 #define MAX_PATVALS 128
 #define MAX_KG 64
-#define NTAB 6
+#define MAX_OU 64
+#define NTAB 7
 
 typedef struct {
     char id[32];
@@ -71,6 +74,11 @@ typedef struct {
     char value[128];
 } GUI_KG;
 
+typedef struct {
+    char name[64];
+    char guid[48];
+} GUI_OU;
+
 static GUI_RULE g_rules[MAX_RULES];
 static int g_nrules = 0;
 static GUI_POLICY g_policies[MAX_POLICIES];
@@ -79,6 +87,8 @@ static GUI_PATGROUP g_groups[MAX_PATGROUPS];
 static int g_ngroups = 0;
 static GUI_KG g_known[MAX_KG];
 static int g_nknown = 0;
+static GUI_OU g_ous[MAX_OU];
+static int g_nous = 0;
 static DWORD g_maxclients = 32, g_connto = 1000, g_ioto = 2000, g_cacheref = 900;
 
 static int g_dirty = 0;
@@ -87,7 +97,7 @@ static HWND g_tabWnd[NTAB];
 static HINSTANCE g_hInst;
 static int g_suppressEdit = 0;
 
-static int g_selRules = -1, g_selPolicies = -1, g_selGroup = -1, g_selVal = -1, g_selKG = -1;
+static int g_selRules = -1, g_selPolicies = -1, g_selGroup = -1, g_selVal = -1, g_selKG = -1, g_selOU = -1;
 
 static adp_sid g_domsid;
 static int g_domsid_ok = 0;
@@ -321,7 +331,7 @@ static void gui_load_all(void)
     wchar_t name[64];
     DWORD name_len, idx;
 
-    g_nrules = g_npolicies = g_ngroups = g_nknown = 0;
+    g_nrules = g_npolicies = g_ngroups = g_nknown = g_nous = 0;
 
     if ((root = reg_open_cfg(KEY_READ)) == NULL)
         return;
@@ -512,6 +522,44 @@ static void gui_load_all(void)
         RegCloseKey(sub);
     }
 
+    if (RegOpenKeyExW(root, L"KnownOUs", 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+        idx = 0;
+        while (g_nous < MAX_OU) {
+            BYTE data[256];
+            DWORD vtype, vsize = sizeof(data);
+
+            name_len = 64;
+            if (RegEnumValueW(sub, idx, name, &name_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            idx++;
+            if (RegQueryValueExW(sub, name, NULL, &vtype, data, &vsize) == ERROR_SUCCESS &&
+                (vtype == REG_SZ || vtype == REG_EXPAND_SZ) && vsize >= 2 && name[0]) {
+                wchar_t *w = (wchar_t *)data;
+                size_t wn = vsize / sizeof(wchar_t);
+                char *u8 = NULL;
+                size_t un = 0;
+                GUI_OU *ou = &g_ous[g_nous];
+                wchar_t vwide[128];
+                size_t k;
+
+                if (wn > 127)
+                    wn = 127;
+                for (k = 0; k < wn; k++)
+                    vwide[k] = w[k];
+                vwide[wn] = 0;
+                memset(ou, 0, sizeof(GUI_OU));
+                snprintf(ou->name, sizeof(ou->name), "%.63ls", name);
+                if (adp_utf16_to_utf8((const uint16_t *)vwide, wn, &u8, &un) == 0 && u8) {
+                    strncpy(ou->guid, u8, sizeof(ou->guid) - 1);
+                    ou->guid[sizeof(ou->guid) - 1] = '\0';
+                    free(u8);
+                    g_nous++;
+                }
+            }
+        }
+        RegCloseKey(sub);
+    }
+
     {
         HKEY cfg = reg_open_cfg(KEY_READ);
         if (cfg) {
@@ -532,9 +580,9 @@ static void gui_load_all(void)
     }
 
     RegCloseKey(root);
-    dbg_logf("model loaded: rules=%d policies=%d pattern-groups=%d knowngroups=%d "
+    dbg_logf("model loaded: rules=%d policies=%d pattern-groups=%d knowngroups=%d knownou=%d "
              "maxclients=%u connto=%u ioto=%u cacheref=%u",
-             g_nrules, g_npolicies, g_ngroups, g_nknown,
+             g_nrules, g_npolicies, g_ngroups, g_nknown, g_nous,
              (unsigned)g_maxclients, (unsigned)g_connto, (unsigned)g_ioto, (unsigned)g_cacheref);
 }
 
@@ -585,6 +633,19 @@ static int gui_notlike_cb(void *user, const char *group, const char *pwd, const 
         }
     }
     return 0;
+}
+
+static int gui_ou_resolver(void *user, const char *name, const char **guid_out)
+{
+    int i;
+    (void)user;
+    for (i = 0; i < g_nous; i++) {
+        if (adp_ci_eq(g_ous[i].name, name)) {
+            *guid_out = g_ous[i].guid;
+            return 0;
+        }
+    }
+    return -1;
 }
 
 static void gui_load_domain_sid(void)
@@ -659,6 +720,7 @@ static void rules_list_rebuild(void);
 static void policies_list_rebuild(void);
 static void patterns_rebuild(void);
 static void kg_list_rebuild(void);
+static void ou_list_rebuild(void);
 static void select_first_entries(void);
 static void service_fields_load(void);
 static void rules_load_ui(int idx);
@@ -720,6 +782,12 @@ static int gui_validate(char *err, size_t errsz)
                     snprintf(err, errsz, "known group %s: value must be a RID (digits) or full SID", g_known[i].alias);
                     return -1;
                 }
+        }
+    }
+    for (i = 0; i < g_nous; i++) {
+        if (!adp_guid_valid(g_ous[i].guid)) {
+            snprintf(err, errsz, "known OU %s: value must be an objectGUID (32 hex digits with dashes)", g_ous[i].name);
+            return -1;
         }
     }
     if (g_maxclients < 1 || g_maxclients > 1024) {
@@ -826,6 +894,21 @@ static void reg_write_all(void)
             size_t an = 0, vn = 0;
             if (adp_utf8_to_utf16(g_known[i].alias, strlen(g_known[i].alias), &aw, &an) == 0 && aw &&
                 adp_utf8_to_utf16(g_known[i].value, strlen(g_known[i].value), &vw, &vn) == 0 && vw)
+                RegSetValueExW(root, (const wchar_t *)aw, 0, REG_SZ, (const BYTE *)vw, (DWORD)((vn + 1) * sizeof(uint16_t)));
+            free(aw);
+            free(vw);
+        }
+        RegCloseKey(root);
+    }
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, APP_REG_KNOWNOU, 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disp) == ERROR_SUCCESS) {
+        RegDeleteTreeW(root, NULL);
+        for (i = 0; i < g_nous; i++) {
+            uint16_t *aw = NULL, *vw = NULL;
+            size_t an = 0, vn = 0;
+            if (adp_utf8_to_utf16(g_ous[i].name, strlen(g_ous[i].name), &aw, &an) == 0 && aw &&
+                adp_utf8_to_utf16(g_ous[i].guid, strlen(g_ous[i].guid), &vw, &vn) == 0 && vw)
                 RegSetValueExW(root, (const wchar_t *)aw, 0, REG_SZ, (const BYTE *)vw, (DWORD)((vn + 1) * sizeof(uint16_t)));
             free(aw);
             free(vw);
@@ -1078,7 +1161,7 @@ static void patterns_rebuild(void)
 
 static void kg_list_rebuild(void)
 {
-    HWND lv = Dlg(3, IDC_K_LIST);
+    HWND lv = Dlg(4, IDC_K_LIST);
     int i;
 
     g_suppressEdit = 1;
@@ -1112,13 +1195,13 @@ static void service_fields_load(void)
     wchar_t w[32];
     g_suppressEdit = 1;
     _snwprintf(w, 32, L"%u", g_maxclients);
-    SetWindowTextW(Dlg(4, IDC_S_MAXCLIENTS), w);
+    SetWindowTextW(Dlg(5, IDC_S_MAXCLIENTS), w);
     _snwprintf(w, 32, L"%u", g_connto);
-    SetWindowTextW(Dlg(4, IDC_S_CONNTIMEOUT), w);
+    SetWindowTextW(Dlg(5, IDC_S_CONNTIMEOUT), w);
     _snwprintf(w, 32, L"%u", g_ioto);
-    SetWindowTextW(Dlg(4, IDC_S_IOTIMEOUT), w);
+    SetWindowTextW(Dlg(5, IDC_S_IOTIMEOUT), w);
     _snwprintf(w, 32, L"%u", g_cacheref);
-    SetWindowTextW(Dlg(4, IDC_S_CACHEREF), w);
+    SetWindowTextW(Dlg(5, IDC_S_CACHEREF), w);
     g_suppressEdit = 0;
 }
 
@@ -1135,7 +1218,7 @@ static void test_tab_load(void)
                     w[i] = (wchar_t)(unsigned char)s[i];
                 w[i] = 0;
             }
-            SetWindowTextW(Dlg(5, IDC_T_DOMAIN), w);
+            SetWindowTextW(Dlg(6, IDC_T_DOMAIN), w);
             LocalFree(s);
         }
     }
@@ -1170,12 +1253,54 @@ static void kg_selection_changed(int newIdx)
     g_selKG = newIdx;
     kg_list_rebuild();
     if (newIdx >= 0 && newIdx < g_nknown) {
-        set_edit_utf8(g_tabWnd[3], IDC_K_NAME, g_known[newIdx].alias);
-        set_edit_utf8(g_tabWnd[3], IDC_K_VALUE, g_known[newIdx].value);
+        set_edit_utf8(g_tabWnd[4], IDC_K_NAME, g_known[newIdx].alias);
+        set_edit_utf8(g_tabWnd[4], IDC_K_VALUE, g_known[newIdx].value);
     } else {
-        set_edit_utf8(g_tabWnd[3], IDC_K_NAME, "");
-        set_edit_utf8(g_tabWnd[3], IDC_K_VALUE, "");
+        set_edit_utf8(g_tabWnd[4], IDC_K_NAME, "");
+        set_edit_utf8(g_tabWnd[4], IDC_K_VALUE, "");
     }
+}
+
+static void ou_selection_changed(int newIdx)
+{
+    g_selOU = newIdx;
+    ou_list_rebuild();
+    if (newIdx >= 0 && newIdx < g_nous) {
+        set_edit_utf8(g_tabWnd[3], IDC_OU_NAME, g_ous[newIdx].name);
+        set_edit_utf8(g_tabWnd[3], IDC_OU_VALUE, g_ous[newIdx].guid);
+    } else {
+        set_edit_utf8(g_tabWnd[3], IDC_OU_NAME, "");
+        set_edit_utf8(g_tabWnd[3], IDC_OU_VALUE, "");
+    }
+}
+
+static void ou_list_rebuild(void)
+{
+    HWND lv = Dlg(3, IDC_OU_LIST);
+    int i;
+
+    g_suppressEdit = 1;
+    ListView_DeleteAllItems(lv);
+    for (i = 0; i < g_nous; i++) {
+        LVITEMW it;
+        uint16_t *nw = NULL, *vw = NULL;
+        size_t nn = 0, vn = 0;
+        memset(&it, 0, sizeof(it));
+        it.mask = LVIF_TEXT;
+        it.iItem = i;
+        if (adp_utf8_to_utf16(g_ous[i].name, strlen(g_ous[i].name), &nw, &nn) == 0 && nw) {
+            it.pszText = nw;
+            ListView_InsertItem(lv, &it);
+            free(nw);
+        }
+        if (adp_utf8_to_utf16(g_ous[i].guid, strlen(g_ous[i].guid), &vw, &vn) == 0 && vw) {
+            ListView_SetItemText(lv, i, 1, vw);
+            free(vw);
+        }
+    }
+    if (g_selOU >= 0 && g_selOU < g_nous)
+        ListView_SetItemState(lv, g_selOU, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    g_suppressEdit = 0;
 }
 
 /* ---------------- apply ---------------- */
@@ -1192,17 +1317,19 @@ static void gui_apply(void)
 
     gui_save_all_ui();
     if (gui_validate(err, sizeof(err)) != 0) {
+        dbg_logf("apply: validation failed: %s", err);
         { wchar_t *w = widen(err); Statusf(L"NOT applied: %ls", w); free(w); }
         return;
     }
     reg_write_all();
-    dbg_logf("apply: written (rules=%d policies=%d pattern-groups=%d knowngroups=%d)",
-             g_nrules, g_npolicies, g_ngroups, g_nknown);
+    dbg_logf("apply: written (rules=%d policies=%d pattern-groups=%d knowngroups=%d knownou=%d)",
+             g_nrules, g_npolicies, g_ngroups, g_nknown, g_nous);
     g_dirty = 0;
     rules_list_rebuild();
     policy_combo_rebuild();
     policies_list_rebuild();
     patterns_rebuild();
+    ou_list_rebuild();
     kg_list_rebuild();
     rules_load_ui(g_selRules);
     select_first_entries();
@@ -1223,6 +1350,8 @@ static void select_first_entries(void)
     }
     if (g_ngroups > 0)
         patterns_group_changed(0);
+    if (g_nous > 0)
+        ou_selection_changed(0);
     if (g_nknown > 0)
         kg_selection_changed(0);
 }
@@ -1235,6 +1364,213 @@ static void switch_tab(int n)
         ShowWindow(g_tabWnd[i], i == n ? SW_SHOW : SW_HIDE);
     TabCtrl_SetCurSel(g_tab, n);
 }
+
+/* ---------------- AD browse insertion ---------------- */
+
+static int name_exists_cb(void *user, const char *name)
+{
+    int i;
+    (void)user;
+    for (i = 0; i < g_nknown; i++)
+        if (adp_ci_eq(g_known[i].alias, name))
+            return 1;
+    for (i = 0; i < g_nous; i++)
+        if (adp_ci_eq(g_ous[i].name, name))
+            return 1;
+    return 0;
+}
+
+static void knownou_add_from_ad(HWND parent)
+{
+    char name[64], guid[48];
+    int i, found = -1;
+
+    if (!adbrowse_pick(parent, g_hInst, ADB_MODE_OU, name, sizeof(name), guid, sizeof(guid)))
+        return;
+    for (i = 0; i < g_nous; i++)
+        if (adp_ci_eq(g_ous[i].guid, guid))
+            found = i;
+    if (found >= 0) {
+        ou_selection_changed(found);
+        MarkDirty();
+        dbg_logf("knownou add: GUID already present, selected existing '%s'", g_ous[found].name);
+        { wchar_t *w = widen(g_ous[found].name); Statusf(L"'%ls' is already present - existing entry selected.", w); free(w); }
+        return;
+    }
+    if (g_nous >= MAX_OU) {
+        Statusf(L"KnownOUs limit (%d) reached.", MAX_OU);
+        return;
+    }
+    adp_unique_name(name, name_exists_cb, NULL, g_ous[g_nous].name, sizeof(g_ous[g_nous].name));
+    snprintf(g_ous[g_nous].guid, sizeof(g_ous[g_nous].guid), "%s", guid);
+    g_nous++;
+    g_selOU = -1;
+    ou_selection_changed(g_nous - 1);
+    MarkDirty();
+    dbg_logf("knownou add: added '%s' -> %s", g_ous[g_selOU].name, g_ous[g_selOU].guid);
+    {
+        wchar_t *wn = widen(g_ous[g_selOU].name), *wv = widen(g_ous[g_selOU].guid);
+        Statusf(L"Added known OU '%ls' -> %ls. Edit the nice name if needed, then Apply.", wn, wv);
+        free(wn);
+        free(wv);
+    }
+}
+
+static void knowngroups_add_from_ad(HWND parent)
+{
+    char alias[64], sid[128];
+    int i, found = -1;
+
+    if (!adbrowse_pick(parent, g_hInst, ADB_MODE_GROUP, alias, sizeof(alias), sid, sizeof(sid)))
+        return;
+    for (i = 0; i < g_nknown; i++)
+        if (adp_ci_eq(g_known[i].value, sid))
+            found = i;
+    if (found >= 0) {
+        kg_selection_changed(found);
+        MarkDirty();
+        dbg_logf("knowngroups add: SID already present, selected existing '%s'", g_known[found].alias);
+        { wchar_t *w = widen(g_known[found].value); Statusf(L"Group %ls is already present - existing entry selected.", w); free(w); }
+        return;
+    }
+    if (g_nknown >= MAX_KG) {
+        Statusf(L"KnownGroups limit (%d) reached.", MAX_KG);
+        return;
+    }
+    adp_unique_name(alias, name_exists_cb, NULL, g_known[g_nknown].alias, sizeof(g_known[g_nknown].alias));
+    snprintf(g_known[g_nknown].value, sizeof(g_known[g_nknown].value), "%s", sid);
+    g_nknown++;
+    g_selKG = -1;
+    kg_selection_changed(g_nknown - 1);
+    MarkDirty();
+    dbg_logf("knowngroups add: added '%s' -> %s", g_known[g_selKG].alias, g_known[g_selKG].value);
+    {
+        wchar_t *wa = widen(g_known[g_selKG].alias), *wv = widen(g_known[g_selKG].value);
+        Statusf(L"Added known group '%ls' -> %ls. Edit the nice name if needed, then Apply.", wa, wv);
+        free(wa);
+        free(wv);
+    }
+}
+
+/* ---------------- rule scan: names that cannot be resolved ---------------- */
+
+static int check_node(const adp_node *n, char *tmp, size_t cap, size_t *used)
+{
+    int cnt = 0;
+
+    if (!n)
+        return 0;
+    cnt += check_node(n->l, tmp, cap, used);
+    cnt += check_node(n->r, tmp, cap, used);
+    cnt += check_node(n->next, tmp, cap, used);
+    if (n->kind != ADP_N_FUNC)
+        return cnt;
+    switch (n->func) {
+    case ADP_F_ISMEMBEROF: {
+        adp_sid tmpsid;
+        int ok;
+        if (adp_sid_from_string(n->str, &tmpsid) == 0) {
+            adp_sid_free(&tmpsid);
+            ok = 1;
+        } else {
+            int i;
+            ok = 0;
+            for (i = 0; i < g_nknown && !ok; i++)
+                if (adp_ci_eq(g_known[i].alias, n->str))
+                    ok = 1;
+        }
+        if (!ok) {
+            cnt++;
+            if (*used < cap) {
+                *used += (size_t)snprintf(tmp + *used, cap - *used,
+                                          "  IsMemberOf(\"%.60s\"): unknown group alias\n", n->str);
+                tmp[*used] = '\0';
+            }
+        }
+        break;
+    }
+    case ADP_F_ISLOCATEDIN:
+    case ADP_F_ISLOCATEDBELOW: {
+        const char *g = NULL;
+        if (!adp_guid_valid(n->str) && gui_ou_resolver(NULL, n->str, &g) != 0) {
+            cnt++;
+            if (*used < cap) {
+                *used += (size_t)snprintf(tmp + *used, cap - *used,
+                                          "  %s(\"%.60s\"): unknown OU name\n",
+                                          n->func == ADP_F_ISLOCATEDIN ? "IsLocatedIn" : "IsLocatedBelow", n->str);
+                tmp[*used] = '\0';
+            }
+        }
+        break;
+    }
+    case ADP_F_NOTLIKE: {
+        int i, ok = 0;
+        for (i = 0; i < g_ngroups; i++)
+            if (adp_ci_eq(g_groups[i].group, n->str))
+                ok = 1;
+        if (!ok) {
+            cnt++;
+            if (*used < cap) {
+                *used += (size_t)snprintf(tmp + *used, cap - *used,
+                                          "  NotLike(\"%.60s\"): unknown pattern group\n", n->str);
+                tmp[*used] = '\0';
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    return cnt;
+}
+
+static void rules_check_all(HWND parent)
+{
+    char issues[4096];
+    size_t used = 0;
+    int i, problems = 0;
+
+    issues[0] = '\0';
+    for (i = 0; i < g_nrules; i++) {
+        char perr[128], tmp[1024];
+        adp_node *ast;
+        size_t tused = 0;
+        int cnt;
+
+        ast = adp_parse_condition(g_rules[i].condition, perr, sizeof(perr));
+        if (!ast) {
+            problems++;
+            if (used < sizeof(issues) - 1) {
+                used += (size_t)snprintf(issues + used, sizeof(issues) - used,
+                                         "Rule %s: parse error: %.100s\n", g_rules[i].id, perr);
+                issues[used] = '\0';
+            }
+            continue;
+        }
+        tmp[0] = '\0';
+        cnt = check_node(ast, tmp, sizeof(tmp) - 1, &tused);
+        tmp[tused] = '\0';
+        adp_node_free(ast);
+        if (cnt > 0) {
+            problems += cnt;
+            if (used < sizeof(issues) - 1) {
+                used += (size_t)snprintf(issues + used, sizeof(issues) - used,
+                                         "Rule %s:\n%s", g_rules[i].id, tmp);
+                issues[used] = '\0';
+            }
+        }
+    }
+    if (problems == 0) {
+        MessageBoxW(parent, L"All rules OK - every referenced name resolves.", L"Check rules", MB_ICONINFORMATION);
+        Statusf(L"Check rules: all %d rule(s) OK.", g_nrules);
+    } else {
+        wchar_t *w = widen(issues);
+        MessageBoxW(parent, w, L"Check rules - unresolved names", MB_ICONWARNING);
+        free(w);
+        Statusf(L"Check rules: %d problem(s) found.", problems);
+    }
+}
+
 
 /* ---------------- dialog procedures ---------------- */
 
@@ -1331,11 +1667,15 @@ static INT_PTR CALLBACK rules_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_R_TOTEST: {
             char cond[4096];
             get_edit_utf8(h, IDC_R_COND, cond, sizeof(cond));
-            set_edit_utf8(g_tabWnd[5], IDC_T_COND, cond);
-            switch_tab(5);
+            set_edit_utf8(g_tabWnd[6], IDC_T_COND, cond);
+            switch_tab(6);
             Statusf(L"Condition copied to the Test tab.");
             break;
         }
+        case IDC_R_CHECKALL:
+            rules_save_ui(g_selRules);
+            rules_check_all(g_main);
+            break;
         }
         break;
     }
@@ -1597,10 +1937,10 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     (void)lp;
     switch (msg) {
     case DSZ_WM_POSTINIT:
-        lv_add_column(Dlg(3, IDC_K_LIST), L"Nice name", 140, 0);
-        lv_add_column(Dlg(3, IDC_K_LIST), L"RID or full SID", 180, 1);
+        lv_add_column(Dlg(4, IDC_K_LIST), L"Nice name", 140, 0);
+        lv_add_column(Dlg(4, IDC_K_LIST), L"RID or full SID", 180, 1);
         dbg_logf("knowngroups listview columns initialized (post-relayout), items=%d",
-                 (int)ListView_GetItemCount(Dlg(3, IDC_K_LIST)));
+                 (int)ListView_GetItemCount(Dlg(4, IDC_K_LIST)));
         kg_list_rebuild();
         return TRUE;
     case WM_APP + 2:
@@ -1698,6 +2038,9 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             MarkDirty();
             break;
         }
+        case IDC_K_ADD:
+            knowngroups_add_from_ad(g_main);
+            break;
         case IDC_K_DEL:
             if (g_selKG >= 0 && g_selKG < g_nknown) {
                 { wchar_t *w = widen(g_known[g_selKG].alias); Statusf(L"Deleted '%ls'. Note: built-in entries are re-seeded by the service at its next start.", w); free(w); }
@@ -1708,6 +2051,105 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 kg_list_rebuild();
                 set_edit_utf8(h, IDC_K_NAME, "");
                 set_edit_utf8(h, IDC_K_VALUE, "");
+                MarkDirty();
+            }
+            break;
+        }
+        break;
+    }
+    return 0;
+}
+
+static INT_PTR CALLBACK knownou_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    switch (msg) {
+    case DSZ_WM_POSTINIT:
+        lv_add_column(Dlg(3, IDC_OU_LIST), L"Nice name", 140, 0);
+        lv_add_column(Dlg(3, IDC_OU_LIST), L"ObjectGUID", 180, 1);
+        dbg_logf("knownou listview columns initialized (post-relayout), items=%d",
+                 (int)ListView_GetItemCount(Dlg(3, IDC_OU_LIST)));
+        ou_list_rebuild();
+        return TRUE;
+    case WM_APP + 2:
+        ou_selection_changed((int)wp);
+        break;
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->idFrom == IDC_OU_LIST && nm->code == LVN_ITEMCHANGED) {
+            NMLISTVIEW *nml = (NMLISTVIEW *)lp;
+            if ((nml->uNewState & LVIS_SELECTED) && nml->iItem != g_selOU)
+                PostMessageW(h, WM_APP + 2, (WPARAM)nml->iItem, 0);   /* deferred: rebuild inside the notify is re-entrant */
+        }
+        break;
+    }
+    case WM_COMMAND:
+        if (g_suppressEdit)
+            break;
+        switch (LOWORD(wp)) {
+        case IDC_OU_VALUE:
+            if (HIWORD(wp) == EN_CHANGE) {
+                char v[48];
+                get_edit_utf8(h, IDC_OU_VALUE, v, sizeof(v));
+                if (!v[0])
+                    Statusf(L"Value empty.");
+                else if (adp_guid_valid(v))
+                    Statusf(L"GUID OK.");
+                else
+                    Statusf(L"Invalid GUID (expected 32 hex digits with dashes, braces optional).");
+                MarkDirty();
+            }
+            break;
+        case IDC_OU_NAME:
+            if (HIWORD(wp) == EN_CHANGE)
+                MarkDirty();
+            break;
+        case IDC_OU_ADD:
+            knownou_add_from_ad(g_main);
+            break;
+        case IDC_OU_SET: {
+            char name[64], guid[48];
+            int i, found = -1;
+            get_edit_utf8(h, IDC_OU_NAME, name, sizeof(name));
+            get_edit_utf8(h, IDC_OU_VALUE, guid, sizeof(guid));
+            if (!name[0] || !guid[0]) {
+                Statusf(L"Nice name and GUID are both required.");
+                break;
+            }
+            if (!adp_guid_valid(guid)) {
+                Statusf(L"Invalid GUID (expected 32 hex digits with dashes, braces optional).");
+                break;
+            }
+            for (i = 0; i < g_nous; i++)
+                if (adp_ci_eq(g_ous[i].name, name))
+                    found = i;
+            if (g_selOU >= 0 && g_selOU < g_nous)
+                found = g_selOU;
+            if (found < 0 && g_nous >= MAX_OU) {
+                Statusf(L"KnownOUs limit (%d) reached.", MAX_OU);
+                break;
+            }
+            if (found < 0) {
+                memset(&g_ous[g_nous], 0, sizeof(GUI_OU));
+                found = g_nous;
+                g_nous++;
+            }
+            snprintf(g_ous[found].name, sizeof(g_ous[found].name), "%s", name);
+            snprintf(g_ous[found].guid, sizeof(g_ous[found].guid), "%s", guid);
+            ou_list_rebuild();
+            MarkDirty();
+            break;
+        }
+        case IDC_OU_DEL:
+            if (g_selOU >= 0 && g_selOU < g_nous) {
+                { wchar_t *w = widen(g_ous[g_selOU].name); Statusf(L"Deleted '%ls'.", w); free(w); }
+                memmove(&g_ous[g_selOU], &g_ous[g_selOU + 1],
+                        sizeof(GUI_OU) * (size_t)(g_nous - g_selOU - 1));
+                g_nous--;
+                g_selOU = -1;
+                ou_list_rebuild();
+                set_edit_utf8(h, IDC_OU_NAME, "");
+                set_edit_utf8(h, IDC_OU_VALUE, "");
                 MarkDirty();
             }
             break;
@@ -1806,12 +2248,12 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             ast = adp_parse_condition(cond, perr, sizeof(perr));
             if (!ast) {
                 snprintf(out, sizeof(out), "PARSE ERROR: %s", perr);
-                SetWindowTextW(Dlg(5, IDC_T_OUT), (const wchar_t *)L"");
+                SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)L"");
                 {
                     uint16_t *w = NULL;
                     size_t n = 0;
                     if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
-                        SetWindowTextW(Dlg(5, IDC_T_OUT), (const wchar_t *)w);
+                        SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)w);
                         free(w);
                     }
                 }
@@ -1852,14 +2294,15 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     snprintf(out, sizeof(out), "FALSE - not good enough. Failed predicate: %s", ctx.reason);
                 else
                     snprintf(out, sizeof(out), "NO MATCH - the account part of the condition does not match the sample data.\r\n"
-                                               "(IsLocatedIn/IsLocatedBelow cannot be resolved by the GUI - OU rules evaluate FALSE here.)");
+                                               "(OU names resolve via KnownOUs, but GUID-to-DN lookup needs the AD - "
+                                               "IsLocatedIn/IsLocatedBelow evaluate FALSE here.)");
                 adp_rules_free(rules);
             }
             {
                 uint16_t *w = NULL;
                 size_t n = 0;
                 if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
-                    SetWindowTextW(Dlg(5, IDC_T_OUT), (const wchar_t *)w);
+                    SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)w);
                     free(w);
                 }
             }
@@ -1882,7 +2325,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_INITDIALOG: {
         TCITEMW ti;
         static const wchar_t *names[NTAB] = {
-            L"Rules", L"Policies", L"Patterns", L"KnownGroups", L"Service", L"Test"
+            L"Rules", L"Policies", L"Patterns", L"KnownOU", L"KnownGroups", L"Service", L"Test"
         };
         int i;
         RECT r;
@@ -1898,9 +2341,10 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         g_tabWnd[0] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_RULES), h, rules_proc, 0);
         g_tabWnd[1] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_POLICIES), h, policies_proc, 0);
         g_tabWnd[2] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_PATTERNS), h, patterns_proc, 0);
-        g_tabWnd[3] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_KNOWNGROUPS), h, knowngroups_proc, 0);
-        g_tabWnd[4] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_SERVICE), h, service_proc, 0);
-        g_tabWnd[5] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_TEST), h, test_proc, 0);
+        g_tabWnd[3] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_KNOWNOU), h, knownou_proc, 0);
+        g_tabWnd[4] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_KNOWNGROUPS), h, knowngroups_proc, 0);
+        g_tabWnd[5] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_SERVICE), h, service_proc, 0);
+        g_tabWnd[6] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_TEST), h, test_proc, 0);
 
         GetClientRect(g_tab, &r);
         TabCtrl_AdjustRect(g_tab, FALSE, &r);
@@ -1913,6 +2357,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         policy_combo_rebuild();
         policies_list_rebuild();
         patterns_rebuild();
+        ou_list_rebuild();
         kg_list_rebuild();
         service_fields_load();
         test_tab_load();
@@ -1959,13 +2404,14 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                             L"ADpassGui", MB_YESNO | MB_ICONQUESTION) != IDYES)
                 break;
             g_dirty = 0;
-            g_selRules = g_selPolicies = g_selGroup = g_selVal = g_selKG = -1;
+            g_selRules = g_selPolicies = g_selGroup = g_selVal = g_selKG = g_selOU = -1;
             gui_load_all();
             gui_load_domain_sid();
             rules_list_rebuild();
             policy_combo_rebuild();
             policies_list_rebuild();
             patterns_rebuild();
+            ou_list_rebuild();
             kg_list_rebuild();
             service_fields_load();
             rules_load_ui(g_selRules);
@@ -2041,6 +2487,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
     }
     gui_load_domain_sid();
     adp_set_group_alias_resolver(gui_alias_resolver, NULL);
+    adp_set_guid_resolver(gui_ou_resolver, NULL);
 
     g_hInst = hInst;
     mainwnd = GuiCreateDialogParam(hInst, MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0);
@@ -2062,6 +2509,24 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
         }
     }
     ShowWindow(mainwnd, SW_SHOW);
+    {
+        /* scripted UI-test hooks (debug): ADPASS_GUI_AUTOADD=ou|group runs the
+           real Add flow (AD browser incl. mock mode), AUTOAPPLY=1 applies,
+           AUTOCHECK=1 runs the rule scan. See test/wine_gui_test.sh. */
+        char autoadd[16], flag[8];
+        if (GetEnvironmentVariableA("ADPASS_GUI_AUTOADD", autoadd, sizeof(autoadd)) > 0 && autoadd[0]) {
+            if (adp_ci_eq(autoadd, "ou"))
+                knownou_add_from_ad(mainwnd);
+            else if (adp_ci_eq(autoadd, "group"))
+                knowngroups_add_from_ad(mainwnd);
+            if (GetEnvironmentVariableA("ADPASS_GUI_AUTOAPPLY", flag, sizeof(flag)) > 0 && flag[0] != '0')
+                gui_apply();
+        }
+        if (GetEnvironmentVariableA("ADPASS_GUI_AUTOCHECK", flag, sizeof(flag)) > 0 && flag[0] != '0') {
+            gui_save_all_ui();
+            rules_check_all(mainwnd);
+        }
+    }
 
     while (GetMessageW(&loopmsg, NULL, 0, 0) > 0) {
         if (!IsDialogMessageW(mainwnd, &loopmsg)) {

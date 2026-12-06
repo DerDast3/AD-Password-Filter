@@ -27,7 +27,7 @@ build/dastsPwdFilter.dll: pwdfilter/pwdfilter.c pwdfilter/pipeclient.c pwdfilter
 	$(CC) $(CFLAGS) -shared -o $@ pwdfilter/pwdfilter.c pwdfilter/pipeclient.c $(COMMON) build/ver_dll.o pwdfilter/dastsPwdFilter.def -static -static-libgcc -lkernel32 -ladvapi32
 
 build/ADpassSvc.exe: pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o | build
-	$(CC) $(WINCFLAGS) -o $@ pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o -static -ladvapi32 -lwldap32 -lbcrypt -lkernel32 -lws2_32
+	$(CC) $(WINCFLAGS) -o $@ pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/knownou.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o -static -ladvapi32 -lwldap32 -lbcrypt -lkernel32 -lws2_32
 
 build/harness.exe: test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o | build
 	$(CC) $(WINCFLAGS) -o $@ test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o -static -ladvapi32 -lkernel32
@@ -35,8 +35,8 @@ build/harness.exe: test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc
 build/gui.res: gui/gui.rc gui/app.manifest gui/resource.h common/version.h | build
 	$(WINDRES) -I gui -I common -I /usr/x86_64-w64-mingw32/include gui/gui.rc -O coff -o build/gui.res
 
-build/ADpassGui.exe: gui/adpassgui.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res | build
-	$(CC) $(WINCFLAGS) -mwindows -o $@ gui/adpassgui.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res -static -lcomctl32 -ladvapi32 -lkernel32 -lgdi32 -luser32
+build/ADpassGui.exe: gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res | build
+	$(CC) $(WINCFLAGS) -mwindows -o $@ gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res -static -lcomctl32 -ladvapi32 -lkernel32 -lgdi32 -luser32 -lwldap32
 
 host-selftest: test/harness.c pwsvc/rules.c $(COMMON) common/sids_host.c | build
 	$(HOSTCC) $(CFLAGS) -I common -o build/harness_host test/harness.c common/sids_host.c pwsvc/rules.c $(COMMON)

@@ -37,31 +37,6 @@ static const wchar_t *cache_root_key(void)
     return L"SOFTWARE\\madeByDast\\ADpassSvc";
 }
 
-static int valid_guid(const char *g)
-{
-    size_t i, n;
-    int hex = 0, dashes = 0;
-
-    if (!g)
-        return 0;
-    n = strlen(g);
-    if (n < 8 || n >= ADP_MAX_GUID)
-        return 0;
-    for (i = 0; i < n; i++) {
-        char c = g[i];
-        if (c == '{' || c == '}')
-            continue;
-        if (c == '-') {
-            dashes++;
-            continue;
-        }
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-            return 0;
-        hex++;
-    }
-    return hex == 32 && dashes == 4;
-}
-
 static HKEY open_config_key(REGSAM access)
 {
     HKEY k = NULL;
@@ -123,7 +98,7 @@ static void entry_store(const char *guid, const char *dn, int persist)
 {
     cache_entry *e;
 
-    if (!valid_guid(guid) || !dn)
+    if (!adp_guid_valid(guid) || !dn)
         return;
     EnterCriticalSection(&g_lock);
     e = entry_find(guid);
@@ -229,7 +204,7 @@ const char *adp_cache_resolve(const char *guid)
 {
     cache_entry *e;
 
-    if (!valid_guid(guid))
+    if (!adp_guid_valid(guid))
         return NULL;
     EnterCriticalSection(&g_lock);
     e = entry_find(guid);

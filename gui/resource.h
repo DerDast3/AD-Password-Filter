@@ -8,6 +8,11 @@
 #define IDD_KNOWNGROUPS 104
 #define IDD_SERVICE     105
 #define IDD_TEST        106
+#define IDD_KNOWNOU     107
+#define IDD_ADBROWSE    108
+
+#define IDI_OU          110
+#define IDI_GROUP       111
 
 #define IDC_MAINTAB     1001
 #define IDC_STATUS      1002
@@ -25,6 +30,7 @@
 #define IDC_R_POLICY    2008
 #define IDC_R_CHECK     2009
 #define IDC_R_TOTEST    2010
+#define IDC_R_CHECKALL  2011
 
 #define IDC_P_LIST      2101
 #define IDC_P_ADD       2102
@@ -54,6 +60,18 @@
 #define IDC_K_VALUE     2303
 #define IDC_K_SET       2304
 #define IDC_K_DEL       2305
+#define IDC_K_ADD       2306
+
+#define IDC_OU_LIST     2601
+#define IDC_OU_NAME     2602
+#define IDC_OU_VALUE    2603
+#define IDC_OU_SET      2604
+#define IDC_OU_DEL      2605
+#define IDC_OU_ADD      2606
+
+#define IDC_AB_TREE     2701
+#define IDC_AB_OK       2702
+#define IDC_AB_CANCEL   2703
 
 #define IDC_S_MAXCLIENTS 2401
 #define IDC_S_CONNTIMEOUT 2402

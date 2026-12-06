@@ -1,7 +1,35 @@
 #include "util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define ADP_GUID_MAX 48
+
+int adp_guid_valid(const char *s)
+{
+    size_t i, n;
+    int hex = 0, dashes = 0;
+
+    if (!s)
+        return 0;
+    n = strlen(s);
+    if (n < 8 || n >= ADP_GUID_MAX)
+        return 0;
+    for (i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == '{' || c == '}')
+            continue;
+        if (c == '-') {
+            dashes++;
+            continue;
+        }
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+            return 0;
+        hex++;
+    }
+    return hex == 32 && dashes == 4;
+}
 
 static int utf8_enc(uint32_t cp, char *out)
 {
@@ -141,6 +169,32 @@ int adp_ci_eq(const char *a, const char *b)
         b++;
     }
     return *a == *b;
+}
+
+void adp_unique_name(const char *base, adp_exists_fn exists, void *user,
+                     char *out, size_t cap)
+{
+    unsigned n = 1;
+
+    if (!base || !exists || !out || cap == 0)
+        return;
+    if (!exists(user, base)) {
+        snprintf(out, cap, "%s", base);
+        return;
+    }
+    for (;;) {
+        char cand[256];
+        int cw = snprintf(cand, sizeof(cand), "%s-%u", base, n);
+        n++;
+        if (cw < 0 || (size_t)cw >= sizeof(cand) || (size_t)cw >= cap || n > 10000) {
+            snprintf(out, cap, "%s", base);
+            return;
+        }
+        if (!exists(user, cand)) {
+            snprintf(out, cap, "%s", cand);
+            return;
+        }
+    }
 }
 
 int adp_dn_endswith(const char *dn, const char *suffix)

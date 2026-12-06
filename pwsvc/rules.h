@@ -62,6 +62,7 @@ typedef struct {
 } adp_eval_ctx;
 
 void adp_set_group_alias_resolver(int (*fn)(void *user, const char *alias, adp_sid *out), void *user);
+void adp_set_guid_resolver(int (*fn)(void *user, const char *name, const char **guid_out), void *user);
 
 adp_node *adp_parse_condition(const char *expr, char *err, int err_sz);
 void adp_node_free(adp_node *n);

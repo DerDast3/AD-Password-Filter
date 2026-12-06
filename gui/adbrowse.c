@@ -1,0 +1,627 @@
+/* madeByDast ADpass - Active Directory tree browser dialog.
+   Shows the AD tree (OUs + containers, optionally groups with a distinct
+   icon) via LDAP on localhost, bound as the logged-on user. The caller
+   decides which node types may be selected (OK button stays disabled
+   otherwise). On OK, the display name and either the objectGUID (OU mode)
+   or the objectSid (group mode) of the selected object are returned.
+   Debug mode ADPASS_MOCKAD=1 replaces the LDAP backend with a built-in
+   sample tree (no AD needed, e.g. under Wine); ADPASS_MOCKAD_PICK=<name>
+   then auto-expands and selects that node for scripted UI tests. */
+
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#include <winsock2.h>
+#include <windows.h>
+#include <commctrl.h>
+#define LDAP_UNICODE 0
+#include <winldap.h>
+#include <winber.h>
+#include <sddl.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "resource.h"
+#include "dialogscale.h"
+#include "adbrowse.h"
+#include "../common/util.h"
+
+#define ADB_DN_MAX 2048
+#define ADB_NAME_MAX 64
+#define ADB_GUID_MAX 48
+#define ADB_SID_MAX 128
+
+#define ADB_TYPE_CONTAINER 0
+#define ADB_TYPE_OU 1
+#define ADB_TYPE_GROUP 2
+
+typedef struct {
+    char dn[ADB_DN_MAX];
+    char name[ADB_NAME_MAX];
+    int type;
+    int expanded;
+    char guid[ADB_GUID_MAX];
+    char sid[ADB_SID_MAX];
+} ab_item;
+
+typedef struct {
+    int group_mode;
+    int mock;
+    char root_dn[ADB_DN_MAX];
+    int ok;
+    ab_item sel;
+} ab_ctx;
+
+static const struct {
+    const char *parent;
+    const char *dn;
+    const char *name;
+    int type;
+    const char *guid;
+    const char *sid;
+} ab_mock_table[] = {
+    { NULL, "DC=corp,DC=local", "corp.local", ADB_TYPE_CONTAINER,
+      "{a1b2c3d4-0000-0000-0000-0000000000f0}", "S-1-5-21-100-200-300" },
+    { "DC=corp,DC=local", "OU=Corp,DC=corp,DC=local", "Corp", ADB_TYPE_OU,
+      "{a1b2c3d4-0000-0000-0000-000000000001}", "S-1-5-21-100-200-300" },
+    { "DC=corp,DC=local", "CN=Users,DC=corp,DC=local", "Users", ADB_TYPE_CONTAINER,
+      "{a1b2c3d4-0000-0000-0000-000000000003}", "" },
+    { "DC=corp,DC=local", "CN=Builtin,DC=corp,DC=local", "Builtin", ADB_TYPE_CONTAINER,
+      "{a1b2c3d4-0000-0000-0000-000000000004}", "" },
+    { "OU=Corp,DC=corp,DC=local", "OU=IT,OU=Corp,DC=corp,DC=local", "IT", ADB_TYPE_OU,
+      "{a1b2c3d4-0000-0000-0000-000000000002}", "" },
+    { "OU=Corp,DC=corp,DC=local", "OU=Sales,OU=Corp,DC=corp,DC=local", "Sales", ADB_TYPE_OU,
+      "{a1b2c3d4-0000-0000-0000-000000000007}", "" },
+    { "OU=IT,OU=Corp,DC=corp,DC=local", "CN=IT-Admins,OU=IT,OU=Corp,DC=corp,DC=local", "IT-Admins", ADB_TYPE_GROUP,
+      "", "S-1-5-21-100-200-300-1100" },
+    { "OU=Sales,OU=Corp,DC=corp,DC=local", "CN=Sales-Team,OU=Sales,OU=Corp,DC=corp,DC=local", "Sales-Team", ADB_TYPE_GROUP,
+      "", "S-1-5-21-100-200-300-1101" },
+    { "CN=Users,DC=corp,DC=local", "CN=Domain Users,CN=Users,DC=corp,DC=local", "Domain Users", ADB_TYPE_GROUP,
+      "", "S-1-5-21-100-200-300-513" },
+    { "CN=Users,DC=corp,DC=local", "CN=Domain Admins,CN=Users,DC=corp,DC=local", "Domain Admins", ADB_TYPE_GROUP,
+      "", "S-1-5-21-100-200-300-512" },
+    { "CN=Builtin,DC=corp,DC=local", "CN=Administrators,CN=Builtin,DC=corp,DC=local", "Administrators", ADB_TYPE_GROUP,
+      "", "S-1-5-32-544" },
+    { "CN=Builtin,DC=corp,DC=local", "CN=Guests,CN=Builtin,DC=corp,DC=local", "Guests", ADB_TYPE_GROUP,
+      "", "S-1-5-32-546" },
+    { NULL, NULL, NULL, 0, NULL, NULL }
+};
+
+static void ab_dbg(const char *fmt, ...)
+{
+    FILE *f;
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    char buf[512];
+    va_list ap;
+    DWORD n;
+
+    n = GetEnvironmentVariableW(L"ProgramData", dir, MAX_PATH);
+    if (!n || n >= MAX_PATH - 32)
+        return;
+    wcscat(dir, L"\\madeByDast");
+    CreateDirectoryW(dir, NULL);
+    _snwprintf(path, MAX_PATH, L"%s\\ADpassGui.log", dir);
+    f = _wfopen(path, L"ab");
+    if (!f)
+        return;
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    strcat(buf, "\n");
+    fputs(buf, f);
+    fclose(f);
+    OutputDebugStringA(buf);
+}
+
+static int ab_mock_enabled(void)
+{
+    char v[8];
+    return GetEnvironmentVariableA("ADPASS_MOCKAD", v, sizeof(v)) > 0 && v[0] != '0';
+}
+
+static wchar_t *ab_widen(const char *s)
+{
+    uint16_t *w = NULL;
+    size_t n = 0;
+
+    if (adp_utf8_to_utf16(s, strlen(s), &w, &n) == 0 && w)
+        return (wchar_t *)w;
+    {
+        wchar_t *empty = (wchar_t *)malloc(sizeof(wchar_t));
+        if (empty)
+            empty[0] = 0;
+        return empty;
+    }
+}
+
+static int ab_item_image(int type)
+{
+    return type == ADB_TYPE_GROUP ? 1 : 0;
+}
+
+static void ab_guid_from_berval(const struct berval *bv, char *out, size_t cap)
+{
+    const unsigned char *b;
+
+    out[0] = '\0';
+    if (!bv || bv->bv_len != 16 || cap < 40)
+        return;
+    b = (const unsigned char *)bv->bv_val;
+    snprintf(out, cap,
+             "{%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+             b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6],
+             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+}
+
+static void ab_sid_from_berval(const struct berval *bv, char *out, size_t cap)
+{
+    LPSTR s = NULL;
+
+    out[0] = '\0';
+    if (!bv || bv->bv_len < 8 || !ConvertSidToStringSidA((PSID)bv->bv_val, &s))
+        return;
+    strncpy(out, s, cap - 1);
+    out[cap - 1] = '\0';
+    LocalFree(s);
+}
+
+static void ab_rdn_name(const char *dn, char *out, size_t cap)
+{
+    const char *c = strchr(dn, ',');
+    size_t n = c ? (size_t)(c - dn) : strlen(dn);
+
+    if (n > 3 && (strncmp(dn, "OU=", 3) == 0 || strncmp(dn, "CN=", 3) == 0)) {
+        n -= 3;
+        if (n >= cap)
+            n = cap - 1;
+        memcpy(out, dn + 3, n);
+        out[n] = '\0';
+        return;
+    }
+    strncpy(out, dn, cap - 1);
+    out[cap - 1] = '\0';
+}
+
+static void ab_read_entry(LDAP *ld, LDAPMessage *entry, const char *dn, ab_item *it)
+{
+    PCHAR *vals;
+    struct berval **bvals;
+    int i, n;
+
+    memset(it, 0, sizeof(ab_item));
+    strncpy(it->dn, dn, ADB_DN_MAX - 1);
+    ab_rdn_name(dn, it->name, sizeof(it->name));
+
+    vals = ldap_get_values(ld, entry, (PCHAR)"name");
+    if (vals && ldap_count_values(vals) > 0)
+        strncpy(it->name, vals[0], ADB_NAME_MAX - 1);
+    if (vals)
+        ldap_value_free(vals);
+
+    vals = ldap_get_values(ld, entry, (PCHAR)"objectClass");
+    if (vals) {
+        n = ldap_count_values(vals);
+        for (i = 0; i < n; i++) {
+            if (_stricmp(vals[i], "group") == 0)
+                it->type = ADB_TYPE_GROUP;
+            else if (_stricmp(vals[i], "organizationalUnit") == 0 && it->type != ADB_TYPE_GROUP)
+                it->type = ADB_TYPE_OU;
+        }
+        ldap_value_free(vals);
+    }
+    if (it->type == ADB_TYPE_CONTAINER && strncmp(dn, "OU=", 3) == 0)
+        it->type = ADB_TYPE_OU;
+
+    bvals = ldap_get_values_len(ld, entry, (PCHAR)"objectGUID");
+    if (bvals) {
+        ab_guid_from_berval(bvals[0], it->guid, sizeof(it->guid));
+        ldap_value_free_len(bvals);
+    }
+    bvals = ldap_get_values_len(ld, entry, (PCHAR)"objectSid");
+    if (bvals) {
+        ab_sid_from_berval(bvals[0], it->sid, sizeof(it->sid));
+        ldap_value_free_len(bvals);
+    }
+}
+
+static int ab_cmp_items(const void *a, const void *b)
+{
+    const ab_item *ia = (const ab_item *)a, *ib = (const ab_item *)b;
+    int ga = ia->type == ADB_TYPE_GROUP, gb = ib->type == ADB_TYPE_GROUP;
+
+    if (ga != gb)
+        return ga - gb;
+    return _stricmp(ia->name, ib->name);
+}
+
+static LDAP *ab_ldap_connect(void)
+{
+    LDAP *ld;
+    int v = 5;
+
+    ld = ldap_init((PCHAR)"localhost", LDAP_PORT);
+    if (!ld)
+        return NULL;
+    ldap_set_option(ld, LDAP_OPT_TIMELIMIT, &v);
+    if (ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
+        ldap_unbind_s(ld);
+        return NULL;
+    }
+    return ld;
+}
+
+static int ab_mock_children(const char *parent_dn, ab_item **out_items)
+{
+    ab_item *items = NULL;
+    int n = 0, cap = 0, i;
+
+    *out_items = NULL;
+    for (i = 0; ab_mock_table[i].dn; i++) {
+        const char *p = ab_mock_table[i].parent;
+        const char *want = parent_dn ? parent_dn : ab_mock_table[0].dn;
+
+        if (!p && parent_dn)
+            continue;
+        if (p && !parent_dn)
+            continue;
+        if (strcmp(p ? p : ab_mock_table[0].dn, want) != 0)
+            continue;
+        if (n >= cap) {
+            int ncap = cap ? cap * 2 : 16;
+            ab_item *ni = (ab_item *)realloc(items, (size_t)ncap * sizeof(ab_item));
+            if (!ni)
+                break;
+            items = ni;
+            cap = ncap;
+        }
+        memset(&items[n], 0, sizeof(ab_item));
+        strncpy(items[n].dn, ab_mock_table[i].dn, ADB_DN_MAX - 1);
+        snprintf(items[n].name, sizeof(items[n].name), "%s", ab_mock_table[i].name);
+        items[n].type = ab_mock_table[i].type;
+        snprintf(items[n].guid, sizeof(items[n].guid), "%s", ab_mock_table[i].guid);
+        snprintf(items[n].sid, sizeof(items[n].sid), "%s", ab_mock_table[i].sid);
+        n++;
+    }
+    *out_items = items;
+    return n;
+}
+
+static int ab_ldap_children(const char *dn, int group_mode, ab_item **out_items)
+{
+    LDAP *ld;
+    LDAPMessage *msg = NULL, *entry;
+    PCHAR attrs[4];
+    const char *filter;
+    ab_item *items = NULL;
+    int n = 0, cap = 0;
+
+    *out_items = NULL;
+    filter = group_mode
+                 ? "(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=group))"
+                 : "(|(objectClass=organizationalUnit)(objectClass=container))";
+
+    ld = ab_ldap_connect();
+    if (!ld) {
+        MessageBoxW(GetActiveWindow(), L"Cannot connect to Active Directory on localhost.",
+                    L"Browse Active Directory", MB_ICONERROR);
+        return -1;
+    }
+    attrs[0] = (PCHAR)"name";
+    attrs[1] = (PCHAR)"objectClass";
+    attrs[2] = (PCHAR)"objectGUID";
+    attrs[3] = group_mode ? (PCHAR)"objectSid" : NULL;
+
+    if (ldap_search_s(ld, (PCHAR)dn, LDAP_SCOPE_ONELEVEL, (PCHAR)filter, attrs, 0, &msg) == LDAP_SUCCESS) {
+        for (entry = ldap_first_entry(ld, msg); entry; entry = ldap_next_entry(ld, entry)) {
+            LPSTR edn = ldap_get_dn(ld, entry);
+            if (!edn)
+                continue;
+            if (n >= cap) {
+                int ncap = cap ? cap * 2 : 32;
+                ab_item *ni = (ab_item *)realloc(items, (size_t)ncap * sizeof(ab_item));
+                if (!ni) {
+                    ldap_memfree(edn);
+                    break;
+                }
+                items = ni;
+                cap = ncap;
+            }
+            ab_read_entry(ld, entry, edn, &items[n]);
+            ldap_memfree(edn);
+            n++;
+        }
+    }
+    ldap_msgfree(msg);
+    ldap_unbind_s(ld);
+    *out_items = items;
+    return n;
+}
+
+static void ab_insert_items(HWND tree, HTREEITEM parent, ab_item *items, int n)
+{
+    int i;
+
+    if (n > 1)
+        qsort(items, (size_t)n, sizeof(ab_item), ab_cmp_items);
+    for (i = 0; i < n; i++) {
+        ab_item *it = (ab_item *)malloc(sizeof(ab_item));
+        TVINSERTSTRUCTW tis;
+        wchar_t *wname;
+
+        if (!it)
+            break;
+        *it = items[i];
+        memset(&tis, 0, sizeof(tis));
+        tis.hParent = parent;
+        tis.hInsertAfter = TVI_LAST;
+        tis.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_CHILDREN;
+        tis.item.lParam = (LPARAM)it;
+        tis.item.iImage = ab_item_image(it->type);
+        tis.item.iSelectedImage = ab_item_image(it->type);
+        tis.item.cChildren = it->type != ADB_TYPE_GROUP;
+        wname = ab_widen(it->name);
+        tis.item.pszText = wname;
+        TreeView_InsertItem(tree, &tis);
+        free(wname);
+    }
+}
+
+static void ab_fill_children(HWND tree, HTREEITEM parent, ab_ctx *ctx, const char *dn)
+{
+    ab_item *items = NULL;
+    int n;
+
+    if (ctx->mock) {
+        n = ab_mock_children(dn, &items);
+        if (n < 0)
+            return;
+    } else {
+        n = ab_ldap_children(dn, ctx->group_mode, &items);
+        if (n < 0)
+            return;
+    }
+    ab_insert_items(tree, parent, items, n);
+    ab_dbg("[adbrowse] fill '%s' -> %d item(s) (%s)", dn, n, ctx->mock ? "mock" : "ldap");
+    free(items);
+}
+
+static ab_item *ab_sel_item(HWND tree)
+{
+    HTREEITEM h = TreeView_GetSelection(tree);
+    TVITEMW tvi;
+
+    if (!h)
+        return NULL;
+    memset(&tvi, 0, sizeof(tvi));
+    tvi.hItem = h;
+    tvi.mask = TVIF_PARAM;
+    if (!TreeView_GetItem(tree, &tvi) || !tvi.lParam)
+        return NULL;
+    return (ab_item *)tvi.lParam;
+}
+
+static void ab_update_ok(HWND h, ab_ctx *ctx)
+{
+    ab_item *it = ab_sel_item(GetDlgItem(h, IDC_AB_TREE));
+    int ok = 0;
+
+    if (it) {
+        if (ctx->group_mode)
+            ok = it->type == ADB_TYPE_GROUP && it->sid[0];
+        else
+            ok = (it->type == ADB_TYPE_OU || it->type == ADB_TYPE_CONTAINER) && it->guid[0];
+    }
+    EnableWindow(GetDlgItem(h, IDC_AB_OK), ok);
+    ab_dbg("[adbrowse] selection '%s' type=%d -> OK %s",
+           it ? it->name : "(none)", it ? it->type : -1, ok ? "enabled" : "disabled");
+}
+
+static HTREEITEM ab_find_item(HWND tree, HTREEITEM parent, ab_ctx *ctx, const char *name)
+{
+    HTREEITEM child = TreeView_GetChild(tree, parent);
+
+    while (child) {
+        TVITEMW tvi;
+        ab_item *it;
+
+        memset(&tvi, 0, sizeof(tvi));
+        tvi.hItem = child;
+        tvi.mask = TVIF_PARAM;
+        if (TreeView_GetItem(tree, &tvi) && tvi.lParam) {
+            it = (ab_item *)tvi.lParam;
+            if (adp_ci_eq(it->name, name))
+                return child;
+            if (it->type != ADB_TYPE_GROUP && !it->expanded) {
+                it->expanded = 1;
+                ab_fill_children(tree, child, ctx, it->dn);
+                TreeView_Expand(tree, child, TVE_EXPAND);
+            }
+            if (it->type != ADB_TYPE_GROUP) {
+                HTREEITEM found = ab_find_item(tree, child, ctx, name);
+                if (found)
+                    return found;
+            }
+        }
+        child = TreeView_GetNextSibling(tree, child);
+    }
+    return NULL;
+}
+
+static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    ab_ctx *ctx = (ab_ctx *)GetWindowLongPtrW(h, GWLP_USERDATA);
+
+    switch (msg) {
+    case WM_INITDIALOG: {
+        HWND tree = GetDlgItem(h, IDC_AB_TREE);
+        HIMAGELIST iml;
+        HICON ic;
+
+        SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)lp);
+        ctx = (ab_ctx *)lp;
+        SetWindowTextW(h, ctx->group_mode ? L"Browse Active Directory - select a group"
+                                          : L"Browse Active Directory - select an OU");
+        iml = ImageList_Create(16, 16, ILC_COLOR32, 2, 0);
+        ic = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_OU),
+                               IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+        if (ic)
+            ImageList_AddIcon(iml, ic);
+        ic = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_GROUP),
+                               IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+        if (ic)
+            ImageList_AddIcon(iml, ic);
+        TreeView_SetImageList(tree, iml, TVSIL_NORMAL);
+        ab_fill_children(tree, NULL, ctx, ctx->root_dn);
+        if (ctx->mock) {
+            char pick[64];
+            if (GetEnvironmentVariableA("ADPASS_MOCKAD_PICK", pick, sizeof(pick)) > 0 && pick[0]) {
+                HTREEITEM found = ab_find_item(tree, NULL, ctx, pick);
+                if (found) {
+                    TreeView_SelectItem(tree, found);
+                    ab_dbg("[adbrowse] auto-pick '%s' -> selected", pick);
+                    PostMessageW(h, WM_COMMAND, MAKEWPARAM(IDC_AB_OK, 0), 0);
+                } else {
+                    ab_dbg("[adbrowse] auto-pick '%s' -> NOT FOUND", pick);
+                }
+            }
+        }
+        return TRUE;
+    }
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lp;
+        if (nm->idFrom == IDC_AB_TREE) {
+            if (nm->code == TVN_ITEMEXPANDING) {
+                NMTREEVIEWW *ntv = (NMTREEVIEWW *)lp;
+                ab_item *it = (ab_item *)ntv->itemNew.lParam;
+                if (it && it->type != ADB_TYPE_GROUP && !it->expanded) {
+                    it->expanded = 1;
+                    ab_fill_children(nm->hwndFrom, ntv->itemNew.hItem, ctx, it->dn);
+                }
+                SetWindowLongPtrW(h, DWLP_MSGRESULT, 0);
+                return TRUE;
+            }
+            if (nm->code == TVN_SELCHANGED)
+                ab_update_ok(h, ctx);
+            if (nm->code == TVN_DELETEITEM) {
+                NMTREEVIEWW *ntv = (NMTREEVIEWW *)lp;
+                if (ntv->itemOld.lParam)
+                    free((void *)ntv->itemOld.lParam);
+            }
+        }
+        break;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDC_AB_OK: {
+            ab_item *it = ab_sel_item(GetDlgItem(h, IDC_AB_TREE));
+            int acceptable = 0;
+            if (it) {
+                if (ctx->group_mode)
+                    acceptable = it->type == ADB_TYPE_GROUP && it->sid[0];
+                else
+                    acceptable = (it->type == ADB_TYPE_OU || it->type == ADB_TYPE_CONTAINER) && it->guid[0];
+            }
+            if (it && acceptable) {
+                ctx->sel = *it;
+                ctx->ok = 1;
+                ab_dbg("[adbrowse] OK: name='%s' guid='%s' sid='%s'", it->name, it->guid, it->sid);
+            } else if (it) {
+                ab_dbg("[adbrowse] OK ignored: '%s' type=%d not acceptable in mode=%s",
+                       it->name, it->type, ctx->group_mode ? "group" : "ou");
+            }
+            DestroyWindow(h);
+            break;
+        }
+        case IDC_AB_CANCEL:
+            ab_dbg("[adbrowse] cancel");
+            DestroyWindow(h);
+            break;
+        }
+        break;
+    case WM_CLOSE:
+        DestroyWindow(h);
+        break;
+    }
+    return 0;
+}
+
+int adbrowse_pick(HWND parent, HINSTANCE hInst, int mode,
+                  char *out_name, size_t name_cap,
+                  char *out_value, size_t value_cap)
+{
+    ab_ctx ctx;
+    HWND h;
+    MSG m;
+    int rc = 0;
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.group_mode = mode == ADB_MODE_GROUP;
+    ctx.mock = ab_mock_enabled();
+
+    if (ctx.mock) {
+        strcpy(ctx.root_dn, ab_mock_table[0].dn);
+        ab_dbg("[adbrowse] opening in MOCK mode (mode=%s root=%s)",
+               ctx.group_mode ? "group" : "ou", ctx.root_dn);
+    } else {
+        LDAP *ld;
+        LDAPMessage *msg = NULL, *entry;
+        PCHAR attrs[2];
+        PCHAR *vals;
+
+        ld = ab_ldap_connect();
+        if (!ld) {
+            MessageBoxW(parent, L"Cannot connect to Active Directory on localhost.\n"
+                               "Run the GUI on a domain controller or check the LDAP service.",
+                        L"Browse Active Directory", MB_ICONERROR);
+            return 0;
+        }
+        attrs[0] = (PCHAR)"defaultNamingContext";
+        attrs[1] = NULL;
+        if (ldap_search_s(ld, (PCHAR)"", LDAP_SCOPE_BASE, (PCHAR)"(objectClass=*)", attrs, 0, &msg) == LDAP_SUCCESS) {
+            entry = ldap_first_entry(ld, msg);
+            if (entry) {
+                vals = ldap_get_values(ld, entry, (PCHAR)"defaultNamingContext");
+                if (vals && ldap_count_values(vals) > 0)
+                    strncpy(ctx.root_dn, vals[0], ADB_DN_MAX - 1);
+                if (vals)
+                    ldap_value_free(vals);
+            }
+        }
+        ldap_msgfree(msg);
+        ldap_unbind_s(ld);
+        if (!ctx.root_dn[0]) {
+            MessageBoxW(parent, L"Cannot read the default naming context from Active Directory.",
+                        L"Browse Active Directory", MB_ICONERROR);
+            return 0;
+        }
+    }
+
+    h = GuiCreateDialogParam(hInst, MAKEINTRESOURCEW(IDD_ADBROWSE), parent, ab_proc, (LPARAM)&ctx);
+    if (!h)
+        return 0;
+    EnableWindow(parent, FALSE);
+    ShowWindow(h, SW_SHOW);
+    while (IsWindow(h) && GetMessageW(&m, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(h, &m)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    if (IsWindow(parent))
+        EnableWindow(parent, TRUE);
+    SetForegroundWindow(parent);
+
+    if (ctx.ok) {
+        strncpy(out_name, ctx.sel.name, name_cap - 1);
+        out_name[name_cap - 1] = '\0';
+        if (mode == ADB_MODE_GROUP)
+            strncpy(out_value, ctx.sel.sid, value_cap - 1);
+        else
+            strncpy(out_value, ctx.sel.guid, value_cap - 1);
+        out_value[value_cap - 1] = '\0';
+        rc = 1;
+    }
+    return rc;
+}
