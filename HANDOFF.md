@@ -304,15 +304,10 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
   TRUE/NO-RULE/Parsefehler korrekt, Wine-GUI: beide Tabs + Browse-
   Fehler-MessageBox + Check-rules-MessageBox getestet (echtes AD-Browse
   nur auf dem DC möglich), Dienst-Roundtrip grün.
-- Release `v0.9.0-beta` auf GitHub enthält Binaries vom Stand VOR GUI/
-  KnownGroups/RUN/KnownOU — **Assets sind veraltet**; nach dem nächsten
-  signierten Build Assets aktualisieren (Assets löschen + neu hochladen
-  + Body-Patch — make_release.sh bricht bei existierenden Assets ab,
-  dann manuell per API wie in Session 1 gemacht).
-- Wartend auf: DC-Praxistest + GUI-Test des Users (neuester Build! —
-  siehe Liste in Abschnitt 9.1); **Änderungen seit letztem Release auch
-  per SFTP an den User übergeben** (gui/adpassgui.c, gui/adbrowse.c/.h,
-  gui/gui.rc, gui/resource.h, gui/ou.ico, gui/group.ico, pwsvc/knownou.c/.h,
-  pwsvc/rules.c, pwsvc/rules.h, pwsvc/pwsvc.c, pwsvc/cache.c,
-  pwsvc/messages.mc, common/util.c/.h, test/harness.c, Makefile,
-  build_vs2022.bat).
+- **Release `v0.9.0-beta` auf GitHub: Assets am 2026-12-06 aktualisiert**
+  (signierte Binaries vom 06.12. mit KnownOU/Browser/Tests + frisches Zip;
+  Body mit neuen Feature-Notes + aktueller SHA256-Tabelle; Hinweis auf
+  Re-Download für frühere Downloads). Lokal: Release/ enthält dieselben
+  Binaries, `make_release.sh --dry-run` grün.
+- Wartend auf: DC-Praxistest + GUI-Test des Users (signierter Build vom
+  06.12.2026 in Release/; siehe Liste in Abschnitt 9.1).
