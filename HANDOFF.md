@@ -357,10 +357,11 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
   TRUE/NO-RULE/Parsefehler korrekt, Wine-GUI: beide Tabs + Browse-
   Fehler-MessageBox + Check-rules-MessageBox getestet (echtes AD-Browse
   nur auf dem DC möglich), Dienst-Roundtrip grün.
-- **Release `v0.9.0-beta` auf GitHub: Assets am 2026-12-06 aktualisiert**
-  (signierte Binaries vom 06.12. mit KnownOU/Browser/Tests + frisches Zip;
-  Body mit neuen Feature-Notes + aktueller SHA256-Tabelle; Hinweis auf
-  Re-Download für frühere Downloads). Lokal: Release/ enthält dieselben
-  Binaries, `make_release.sh --dry-run` grün.
+- **Release `v0.9.0-beta` auf GitHub: Assets am 2026-12-06 ~18:00 erneut
+  aktualisiert** (signierte Binaries mit allen Fixes: dialogscale
+  Heap-Kopie, Browser-Double-Free, gruppen-Modus-LDAP-Attr-Liste,
+  Patterns-Add-Button, Spaltenbreiten, Member-Server-Browser; Body mit
+  aktualisierter SHA256-Tabelle + Re-Download-Hinweis). Beide
+  Wine-Suiten gruen gegen die Release-Binaries.
 - Wartend auf: DC-Praxistest + GUI-Test des Users (signierter Build vom
   06.12.2026 in Release/; siehe Liste in Abschnitt 9.1).
