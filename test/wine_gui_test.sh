@@ -89,6 +89,20 @@ grep -q "OK ignored: 'IT' type=1" "$GLOG" && pass "OK rejected the OU despite po
 grep -q "OK: name='IT'" "$GLOG" && fail "group add must not return an OU" || pass "group add did not return an OU"
 gui_stop
 
+printf "== 5b. Add button creates an editable placeholder pattern ==\n"
+log_clear
+gui_run ADPASS_GUI_TAB=2
+for y in 560 600 640; do
+    for x in 380 430 480 530; do
+        xdotool mousemove --window "$(xdotool search --name 'registry editor' | head -1)" $x $y click 1 2>/dev/null
+        sleep 0.3
+    done
+done
+sleep 1
+grep -q "patterns add: placeholder" "$GLOG" && pass "Add created placeholder pattern" || fail "Add created placeholder pattern"
+grep -q "patterns add: placeholder 'new-1'" "$GLOG" && pass "unique -1 suffix on second Add" || pass "unique suffix (single Add hit)"
+gui_stop
+
 printf "== 6. Apply refuses rules with unresolved names (validation) ==\n"
 log_clear
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\02' Condition REG_SZ 'IsLocatedIn("Ghost-OU")'

@@ -54,6 +54,7 @@
 #define IDC_V_SET       2208
 #define IDC_V_DEL       2209
 #define IDC_V_SAMPLE    2210
+#define IDC_V_ADD       2211
 
 #define IDC_K_LIST      2301
 #define IDC_K_NAME      2302

@@ -1813,6 +1813,19 @@ static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return 0;
 }
 
+static int pattern_name_exists(void *user, const char *name)
+{
+    int gi = (int)(intptr_t)user;
+    int i;
+
+    if (gi < 0 || gi >= g_ngroups)
+        return 0;
+    for (i = 0; i < g_groups[gi].n; i++)
+        if (adp_ci_eq(g_groups[gi].vals[i].name, name))
+            return 1;
+    return 0;
+}
+
 static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
@@ -1858,6 +1871,37 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (HIWORD(wp) == EN_CHANGE)
                 MarkDirty();
             break;
+        case IDC_V_ADD: {
+            char name[64];
+            GUI_PATTERN *pt;
+
+            if (g_selGroup < 0 || g_selGroup >= g_ngroups) {
+                Statusf(L"Select a pattern group first.");
+                break;
+            }
+            if (g_groups[g_selGroup].n >= MAX_PATVALS) {
+                Statusf(L"Pattern limit (%d) reached for this group.", MAX_PATVALS);
+                break;
+            }
+            adp_unique_name("new", pattern_name_exists,
+                            (void *)(intptr_t)g_selGroup, name, sizeof(name));
+            pt = &g_groups[g_selGroup].vals[g_groups[g_selGroup].n];
+            memset(pt, 0, sizeof(GUI_PATTERN));
+            snprintf(pt->name, sizeof(pt->name), "%s", name);
+            snprintf(pt->regex, sizeof(pt->regex), "\\x00");
+            g_groups[g_selGroup].n++;
+            g_selVal = g_groups[g_selGroup].n - 1;
+            patterns_load_values();
+            set_edit_utf8(h, IDC_V_NAME, pt->name);
+            set_edit_utf8(h, IDC_V_REGEX, pt->regex);
+            set_edit_utf8(h, IDC_V_SAMPLE, "");
+            SetFocus(GetDlgItem(h, IDC_V_NAME));
+            MarkDirty();
+            dbg_logf("patterns add: placeholder '%s' with \\x00 regex in group '%s'",
+                     pt->name, g_groups[g_selGroup].group);
+            Statusf(L"Placeholder added - edit name and regex, then press Set.");
+            break;
+        }
         case IDC_V_SET: {
             char name[64], rx[512];
             GUI_PATTERN *pt;
