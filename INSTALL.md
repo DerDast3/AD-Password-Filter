@@ -250,6 +250,12 @@ already present.
 
 ## Wine test suite (no AD / no elevation needed)
 
+Quick native battery (also on a DC or any Windows box):
+**`test\run_tests.bat`** — selftest, 12 deterministic eval patterns, pipe
+tests against a running ADpassSvc (malformed frames + live verdict, skipped
+when the service is down) and the DLL mock. PASS/FAIL summary; exit code is
+non-zero on failures.
+
 Two scripted test suites run the whole pipeline under Wine:
 
 - **`test/wine_e2e.sh`** — protocol + service: selftest, harness eval cases,
