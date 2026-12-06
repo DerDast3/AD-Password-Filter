@@ -168,6 +168,14 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     naechsten Allokationen (wldap32!) krachen mit AV an anderer Stelle.
     Fix: Handler nur-lesend (Tree-Rows besitzen Kopien), Worker freit
     IMMER nach SendMessage-Rueckkehr (zugestellt oder nicht).
+15. **Attribut-Liste fuer LDAP-Suche ohne NULL-Terminator** (im Feld:
+    Gruppen-Modus crashte in WLDAP32!ldap_search_sA, OU-Modus lief):
+    `PCHAR attrs[4]` mit `attrs[3] = group_mode ? "objectSid" : NULL` -
+    im OU-Modus terminierte attrs[3], im Gruppen-Modus lief wldap32 beim
+    ANSI->Wide-Converting hinter das Array (strlen ueber Stack-Garbage).
+    Fix: `PCHAR attrs[5]`, objectSid immer anfordern (OUs haben keins),
+    attrs[4] = NULL. Merksatz: Attrs-Arrays fuer wldap32 IMMER explizit
+    NULL-terminieren, egal welche Zweige sie fuellen.
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
