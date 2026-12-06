@@ -151,14 +151,16 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     schreibbar mappt — das Muster ist **linker-abhängig, nicht portabel**.
     Fix: Template per HeapAlloc+memcpy kopieren, Kopie patchen,
     CreateDialogIndirectParamW mit der Kopie, HeapFree danach.
-11. **cl D8003 + C1083 mit /Fa-Verzeichnis**: `/Fa"build\asm\"` ist tödlich —
+11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
     `/Fo` KEINE Kolon-Form: `/Fa:build\asm\` erzeugt Dateinamen wie
-    `:build\asm\util.cod` (C1083 Invalid argument). Korrekt ist die Form
-    ohne Kolon und ohne Quotes: `/Fabuild\asm\` (Verzeichnis = Endung
-    Backslash); im `set "FLAGS=..."` steht das schließende Quote direkt
-    nach dem Backslash. Listing-Endung mit /FAc ist `.cod`.
+    `:build\asm\util.cod` (C1083 Invalid argument). Zwei Arbeitsformen:
+    getrennt `/FAsc` + `/Fabuild\asm\` — wobei die zweite die Modifier der
+    ersten verwerfen kann — oder sicher in EINEM Argument (User-Muster,
+    bewährt): `/FAscbuild\asm\` (Modifier + Verzeichnis, Endung Backslash;
+    das schließende Quote von `set "FLAGS=..."` steht direkt nach dem
+    Backslash). Listing-Endung mit Modifiern ist `.cod`.
 
 ## 7. Build & Release-Workflow
 
