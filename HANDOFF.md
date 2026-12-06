@@ -151,6 +151,11 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     schreibbar mappt — das Muster ist **linker-abhängig, nicht portabel**.
     Fix: Template per HeapAlloc+memcpy kopieren, Kopie patchen,
     CreateDialogIndirectParamW mit der Kopie, HeapFree danach.
+11. **cl D8003 mit /Fa-Verzeichnis**: `/Fa"build\asm\"` ist tödlich — der
+    Backslash vor dem schließenden Quote wirkt als Escape, frisst das
+    Quote und schluckt alle Quelldateien. Korrekt ohne Quotes:
+    `/Fa:build\asm\` (gleiche Form wie `/Fo:build\`); im `set "FLAGS=..."`
+    Zeilenende steht das schließende Quote direkt nach dem Backslash.
 
 ## 7. Build & Release-Workflow
 
