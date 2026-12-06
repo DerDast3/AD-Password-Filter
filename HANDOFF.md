@@ -158,6 +158,16 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     ab_ldap_connect macht jetzt ldap_connect() mit 5s-Timeout VOR bind_s.
     Und: schlägt DsGetDcName fehl (nicht domain-joined), wird gar kein
     LDAP-Versuch mehr gestartet — sofort sauberer Fehler.
+14. **Double-Free im AD-Browser (im Feld gecrasht, drwtsn32.log:
+    c0000374 in `ab_worker`-free, vorher c0000005 in WLDAP32-Suche).**
+    Ownership-Protokoll war zweiseitig: Handler gab die Batch frei, Worker
+    freite bei `SendMessageW == 0`. Wird das Dialogfenster WAEHREND der
+    Verarbeitung zerstoert (Auto-Close nach Root-Fehler, Cancel in der
+    MessageBox-Pump), liefert SendMessage 0 - obwohl der Handler die
+    Batch schon freigegeben hat -> Double-Free -> Heap korrupt -> die
+    naechsten Allokationen (wldap32!) krachen mit AV an anderer Stelle.
+    Fix: Handler nur-lesend (Tree-Rows besitzen Kopien), Worker freit
+    IMMER nach SendMessage-Rueckkehr (zugestellt oder nicht).
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
