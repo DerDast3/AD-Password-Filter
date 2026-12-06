@@ -292,21 +292,47 @@ static int ab_find_dc(char *host, size_t cap)
 static LDAP *ab_ldap_connect(const char *host)
 {
     LDAP *ld;
-    int v = 5;
     LDAP_TIMEVAL tv = { 5, 0 };
 
     ld = ldap_init((PCHAR)host, LDAP_PORT);
     if (!ld)
         return NULL;
-    ldap_set_option(ld, LDAP_OPT_TIMELIMIT, &v);
     /* ldap_connect bounds the TCP connect - bind_s alone can hang forever
-       against an unreachable/firewalled DC */
+       against an unreachable/firewalled DC. No LDAP_OPT_TIMELIMIT: a search
+       timeout makes wldap32 abandon the async search while its internal IO
+       thread is still running (crashed in the field, see HANDOFF #14). */
     if (ldap_connect(ld, &tv) != LDAP_SUCCESS ||
         ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
         ldap_unbind_s(ld);
         return NULL;
     }
     return ld;
+}
+
+/* wldap32 is used strictly serialized: one worker at a time touches LDAP
+   (connect, search, unbind). Concurrent sync searches with per-job
+   unbinds crashed inside wldap32 on real AD (HANDOFF #14). */
+static CRITICAL_SECTION g_ldap_lock;
+static INIT_ONCE g_ldap_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK ab_ldap_lock_init(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once;
+    (void)param;
+    (void)ctx;
+    InitializeCriticalSection(&g_ldap_lock);
+    return TRUE;
+}
+
+static void ab_ldap_lock(void)
+{
+    InitOnceExecuteOnce(&g_ldap_once, ab_ldap_lock_init, NULL, NULL);
+    EnterCriticalSection(&g_ldap_lock);
+}
+
+static void ab_ldap_unlock(void)
+{
+    LeaveCriticalSection(&g_ldap_lock);
 }
 
 static int ab_mock_children(const char *parent_dn, ab_item **out_items)
@@ -345,8 +371,9 @@ static int ab_mock_children(const char *parent_dn, ab_item **out_items)
     return n;
 }
 
-/* onelevel LDAP enumeration; returns the item count or -1 on connect failure */
-static int ab_ldap_children(const char *host, const char *dn, int group_mode, ab_item **out_items)
+/* onelevel LDAP enumeration; caller holds g_ldap_lock; returns the item
+   count or -1 on connect failure */
+static int ab_ldap_children_locked(const char *host, const char *dn, int group_mode, ab_item **out_items)
 {
     LDAP *ld;
     LDAPMessage *msg = NULL, *entry;
@@ -462,7 +489,12 @@ static void ab_clear_placeholder_flag(HWND tree, HTREEITEM parent)
     TreeView_SetItem(tree, &tvi);
 }
 
-/* UI-thread worker for a finished enumeration batch (ownership transfer). */
+/* UI-thread handler for a finished enumeration batch. READ-ONLY on b:
+   the tree rows own copies of the items, the batch itself stays owned by
+   the worker, which frees it after SendMessage returns (destroying the
+   dialog while a cross-thread SendMessage is in flight makes it return 0
+   even though the handler ran - freeing on both sides was a double free,
+   see HANDOFF #14). */
 static void ab_handle_batch(HWND h, ab_batch *b)
 {
     HWND tree = GetDlgItem(h, IDC_AB_TREE);
@@ -482,16 +514,12 @@ static void ab_handle_batch(HWND h, ab_batch *b)
             ab_clear_placeholder_flag(tree, b->parent);
         ab_dbg("[adbrowse] async fill '%s' -> %d item(s)", b->parent ? "(node)" : "(root)", b->n);
     }
-    if (b->items)
-        free(b->items);
-    free(b);
 }
 
 static DWORD WINAPI ab_worker(LPVOID arg)
 {
     ab_job *j = (ab_job *)arg;
     ab_batch *b = (ab_batch *)malloc(sizeof(ab_batch));
-    LRESULT took;
 
     if (!b) {
         free(j);
@@ -531,7 +559,9 @@ static DWORD WINAPI ab_worker(LPVOID arg)
         }
         if (ok) {
             b->err = 0;
-            b->n = ab_ldap_children(j->host, nc, j->group_mode, &b->items);
+            ab_ldap_lock();
+            b->n = ab_ldap_children_locked(j->host, nc, j->group_mode, &b->items);
+            ab_ldap_unlock();
             if (b->n < 0) {
                 b->err = 1;
                 b->items = NULL;
@@ -539,7 +569,9 @@ static DWORD WINAPI ab_worker(LPVOID arg)
             }
         }
     } else {
-        b->n = ab_ldap_children(j->host, j->dn, j->group_mode, &b->items);
+        ab_ldap_lock();
+        b->n = ab_ldap_children_locked(j->host, j->dn, j->group_mode, &b->items);
+        ab_ldap_unlock();
         if (b->n < 0) {
             b->err = 1;
             b->items = NULL;
@@ -548,12 +580,12 @@ static DWORD WINAPI ab_worker(LPVOID arg)
             b->err = 0;
         }
     }
-    took = SendMessageW(j->hwnd, ADB_WM_FILL, 0, (LPARAM)b);
-    if (!took) {
-        if (b->items)
-            free(b->items);
-        free(b);
-    }
+    /* the handler only reads b - the worker always frees after the send
+       returns (delivered or not, see ab_handle_batch comment) */
+    SendMessageW(j->hwnd, ADB_WM_FILL, 0, (LPARAM)b);
+    if (b->items)
+        free(b->items);
+    free(b);
     free(j);
     return 0;
 }
