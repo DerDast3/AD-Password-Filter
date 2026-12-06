@@ -8,6 +8,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 #include "dialogscale.h"
 
 #define DSZ_ROOT L"SOFTWARE\\madeByDast\\ADpassGui"
@@ -66,13 +67,14 @@ static WORD *dsz_skip_name_id(WORD *p)
     return p;
 }
 
-/* Patch the template point size (in place in the locked resource):
+/* Patch the template point size (in place in the WRITABLE COPY of the
+   locked resource - MSVC linkers map .rsrc read-only, writing into the
+   locked resource itself faults there; see HANDOFF.md bug list):
    classic DLGTEMPLATE header is 18 bytes (9 WORDs), DIALOGEX header
    26 bytes (13 WORDs); style DWORD at offset 0 (classic) resp. 12
    (DIALOGEX, after dlgver+signature+helpID). */
-static void dsz_patch(HGLOBAL hg)
+static void dsz_patch(DLGTEMPLATE *tpl)
 {
-    DLGTEMPLATE *tpl = (DLGTEMPLATE *)LockResource(hg);
     WORD *w = (WORD *)tpl, *p;
     int is_ex;
     DWORD style;
@@ -117,13 +119,24 @@ HWND GuiCreateDialogParam(HINSTANCE hInst, const wchar_t *templateName,
 {
     HRSRC hr = FindResourceW(hInst, templateName, (LPCWSTR)RT_DIALOG);
     HGLOBAL hg = hr ? LoadResource(hInst, hr) : NULL;
-    HWND result;
+    void *copy = NULL;
+    HWND result = NULL;
 
-    if (!hg)
-        return NULL;
-    dsz_patch(hg);
-    result = CreateDialogIndirectParamW(hInst, (LPCDLGTEMPLATEW)LockResource(hg),
-                                        hWndParent, dlgProc, initParam);
+    if (hg) {
+        DWORD size = SizeofResource(hInst, hr);
+        const void *src = LockResource(hg);
+        if (src && size) {
+            copy = HeapAlloc(GetProcessHeap(), 0, size);
+            if (copy) {
+                memcpy(copy, src, size);
+                dsz_patch((DLGTEMPLATE *)copy);
+                result = CreateDialogIndirectParamW(hInst, (LPCDLGTEMPLATEW)copy,
+                                                    hWndParent, dlgProc, initParam);
+            }
+        }
+    }
+    if (copy)
+        HeapFree(GetProcessHeap(), 0, copy);
     if (result)
         PostMessageW(result, DSZ_WM_POSTINIT, 0, 0);
     return result;

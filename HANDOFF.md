@@ -141,6 +141,16 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
    existierendes Release → ID nachladen statt Abbruch.
 9. **build_vs2022.bat Reihenfolge**: Resources (mc+rc) zuerst, sonst
    LNK1104 ver_dll.res; `/DEF:` hinter `/link` (sonst cl parst es als /D-Makro).
+10. **dsz_patch schrieb in die gelockte Resource** (SampleDialogZeug-Muster):
+    MSVC-17.14-Linker mappt `.rsrc` **READONLY** → Access Violation beim
+    ersten GuiCreateDialogParam auf ECHTEM Windows (drwtsn32.log,
+    `ADpassGui!dsz_patch+0x103`, Fault-Adresse = Imagebase+0x4D392E = mitten
+    in .rsrc; mingw- und MSVC-Build haben .rsrc READONLY, nur **Wine**
+    erzwingt die Sektionsrechte nicht → alle Wine-Tests liefen grün).
+    SampleDialogZeug funktioniert beim User, weil dessen Linker .rsrc
+    schreibbar mappt — das Muster ist **linker-abhängig, nicht portabel**.
+    Fix: Template per HeapAlloc+memcpy kopieren, Kopie patchen,
+    CreateDialogIndirectParamW mit der Kopie, HeapFree danach.
 
 ## 7. Build & Release-Workflow
 

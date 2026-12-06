@@ -2,6 +2,7 @@
 setlocal
 cd /d "%~dp0"
 if not exist build mkdir build
+if not exist build\asm mkdir build\asm
 
 where cl >nul 2>nul
 if not errorlevel 1 goto :havecl
@@ -30,7 +31,7 @@ echo this script from there.
 exit /b 1
 
 :havecl
-set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi"
+set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAsc /Fa"build\asm\""
 set "COMMON=common\proto.c common\rex.c common\util.c"
 
 echo [1/6] resources (mc + rc)
@@ -45,19 +46,19 @@ popd
 if errorlevel 1 exit /b 1
 
 echo [2/6] build\dastsPwdFilter.dll
-cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\dastsPwdFilter.dll /link /DEF:pwdfilter\dastsPwdFilter.def /IMPLIB:build\dastsPwdFilter.lib advapi32.lib
+cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\ver_dll.res /Fo:build\ /Fe:build\dastsPwdFilter.dll /link /DEF:pwdfilter\dastsPwdFilter.def /IMPLIB:build\dastsPwdFilter.lib /MAP:"build\dastsPwdFilter.map" /MAPINFO:EXPORTS advapi32.lib
 if errorlevel 1 exit /b 1
 
 echo [3/6] build\ADpassSvc.exe
-cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib
+cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link /MAP:"build\ADpassSvc.map" advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib
 if errorlevel 1 exit /b 1
 
 echo [4/6] build\harness.exe
-cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rules.c %COMMON% build\ver_app.res /Fo:build\ /Fe:build\harness.exe /link advapi32.lib kernel32.lib
+cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rules.c %COMMON% build\ver_app.res /Fo:build\ /Fe:build\harness.exe /link /MAP:"build\harness.map" advapi32.lib kernel32.lib
 if errorlevel 1 exit /b 1
 
 echo [5/6] build\ADpassGui.exe
-cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib
+cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS /MAP:"build\ADpassGui.map" comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib
 if errorlevel 1 exit /b 1
 
 echo [6/6] selftest
@@ -72,4 +73,5 @@ if errorlevel 1 (
 )
 echo Done:
 echo   build\dastsPwdFilter.dll  build\ADpassSvc.exe  build\harness.exe  build\ADpassGui.exe
+echo   asm listing: build\asm\*.asm   map files: build\*.map
 exit /b 0
