@@ -17,7 +17,7 @@ scenarios in regedit format — is covered in [DOKU.md](DOKU.md).**
 | `build/ADpassSvc.exe` | service: pipe server, AD queries, rule evaluator |
 | `build/harness.exe` | test tool (Windows): `selftest`, `regex`, `rule`, `eval`, `validate`, `dll`, `stop`, `mockserver` |
 | `build/harness_host` | test tool (Linux, native): `selftest`, `regex`, `rule`, `eval` |
-| `build/ADpassGui.exe` | registry editor GUI (elevated; tabs for rules/policies/patterns/known groups/service + test tab, Apply-only writes) |
+| `build/ADpassGui.exe` | registry editor GUI (elevated; tabs for rules/policies/patterns/known OUs/known groups/service + test tab, Apply-only writes) |
 
 Build on Linux (mingw-w64 cross): `make all` (artifacts in `build/`),
 `make test` (native selftest under Linux).
@@ -235,6 +235,46 @@ The GUI also stores its dialog scaling reference resolution under
 ## GUI editor
 
 `ADpassGui.exe` (start elevated) edits the whole rule structure locally:
-rules, policies, patterns, known groups and service settings, with live
-validation and a test evaluator. It writes only on Apply; the service
-picks changes up live.
+rules, policies, patterns, known OUs, known groups and service settings,
+with live validation, a rule scan ("Check rules" — lists every referenced
+name that cannot be resolved) and a test evaluator. It writes only on
+Apply; the service picks changes up live.
+
+Tabs: Rules, Policies, Patterns, **KnownOU** (nice name -> objectGUID),
+**KnownGroups** (nice name -> RID/full SID), Service, Test. The **Add**
+button on both known-* tabs opens an AD tree browser (OUs + containers;
+groups with a distinct icon, only groups selectable there) and inserts the
+selected object automatically — with a unique `-1`/`-2` name suffix on
+name collisions, or by selecting the existing entry when the SID/GUID is
+already present.
+
+## Wine test suite (no AD / no elevation needed)
+
+Two scripted test suites run the whole pipeline under Wine:
+
+- **`test/wine_e2e.sh`** — protocol + service: selftest, harness eval cases,
+  rule-load debug traces, mock ruleserver verdict mapping (REJECT/ACCEPT/
+  SET/BUSY), real-service fail-open verdicts, 9 malformed-frame presets
+  (service must survive), DLL mock (fail-open), stop-token shutdown.
+- **`test/wine_gui_test.sh`** — GUI: mock AD tree browser (see below),
+  Add-flow for KnownOU/KnownGroups incl. duplicate and name-suffix handling,
+  Apply (success + refusal on unresolved rule names), rule scan.
+
+The GUI browser has a built-in mock AD mode for tests on machines without
+AD: set `ADPASS_MOCKAD=1` (sample tree corp.local with OUs, containers and
+groups) and optionally `ADPASS_MOCKAD_PICK=<name>` to auto-expand/select.
+Scripted hooks: `ADPASS_GUI_AUTOADD=ou|group` runs the real Add flow,
+`ADPASS_GUI_AUTOAPPLY=1` applies afterwards, `ADPASS_GUI_AUTOCHECK=1` runs
+the rule scan. `ADPASS_TRUST_ANY_SERVER=1` lets the harness talk to the
+mock ruleserver (skips only the client-side server identity check, which is
+a test-only bypass — the DLL always enforces it).
+
+Debug mode (`ADPASS_DEBUG=1` or registry `Debug`=1) additionally traces
+rule loads (`[dbg] rule <id> loaded|SKIPPED`), KnownGroups/KnownOUs reloads
+and the stop token.
+
+**Crash analysis under Wine:** `winedbg` is available; `winedbg --gdb`
+exposes a gdb-remote stub (attach with `gdb -ex "target remote :51515"` if a
+PE-capable gdb is installed). For a quick backtrace run
+`winedbg --command "info prog"`, then `attach <pid>` + `bt`. Not part of the
+automated suites — used ad hoc when a test finds a crash.

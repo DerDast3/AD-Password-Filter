@@ -130,6 +130,21 @@ Admins may look at it; deleting entries is harmless (the service resolves
 again). GUIDs that cannot be resolved (e.g. a deleted OU) make the
 respective condition evaluate FALSE.
 
+### 2.6 Known OU names (`IsLocatedIn`/`IsLocatedBelow`)
+
+Path: `HKLM\SOFTWARE\madeByDast\ADpassSvc\KnownOUs\<nice name>`
+
+| | |
+|---|---|
+| `<nice name>` | name referenced by the condition: `IsLocatedIn("<nice name>")` |
+| value (REG_SZ) | **objectGUID** of the OU (32 hex digits with dashes, `{}` optional) |
+
+OU predicates accept a **GUID or a nice name** (section 4.6). Invalid values
+(non-GUID) are skipped with a warning event. The list is re-read **live**;
+a change also re-parses the rules (info event with the new entry count).
+There is no seed — OUs are site-specific. The GUI tab **KnownOU** maintains
+the list and can fill it from an AD tree browser.
+
 ---
 
 ## 3. Evaluation as formulas
@@ -159,6 +174,7 @@ respective condition evaluate FALSE.
 ### 3.3 Error paths (fail-open throughout)
 
     Parse error in Cond(r)   ->  rule r is ignored + warning event
+                                 (bad regex, unknown group alias, unknown OU name, …)
     GUID not resolvable      ->  predicate = FALSE (rule does not match)
     LDAP/SAM error in service->  ACCEPT + error event (stock AD applies)
     Service unreachable      ->  DLL returns TRUE (stock AD applies)
@@ -186,6 +202,10 @@ becomes
     Resolve(g)            =  objectGUID g  ->  DN of the OU  (cache, else LDAP <GUID=...>)
     IsLocatedBelow(g)     =  DN(User)  ends with  Resolve(g)   (boundary: ',' or equal)
     IsLocatedIn(g)        =  ParentDN(User)  ==  Resolve(g)
+
+`g` may be a **GUID string** or a **nice name from `KnownOUs`** (section
+4.6). A nice name is replaced by its GUID once when the rule is loaded —
+after that the GUID form is what is evaluated and cached.
 
 - `IsLocatedBelow` matches the OU itself **and** every subtree below it —
   including the "same GUID" case (then `IsLocatedIn` is also TRUE).
@@ -276,8 +296,8 @@ reach the regex as `\d`. Recommendation: just write `\d`.
 | Function | Argument | Context | TRUE when … |
 |---|---|---|---|
 | `IsMemberOf("<objectSID>")` | SID string | account | SID is in `tokenGroups` (incl. nested groups and primary group) |
-| `IsLocatedIn("<objectGUID>")` | GUID string (with/without `{}`) | account | account is directly inside that OU |
-| `IsLocatedBelow("<objectGUID>")` | GUID string | account | account is in the OU or any subtree below |
+| `IsLocatedIn("<objectGUID>")` | GUID string (with/without `{}`) **or** nice name from `KnownOUs` | account | account is directly inside that OU |
+| `IsLocatedBelow("<objectGUID>")` | GUID string **or** nice name from `KnownOUs` | account | account is in the OU or any subtree below |
 | `PwdMatch("<regex>")` | regex | password | regex is found in the password |
 | `PwdNotMatch("<regex>")` | regex | password | regex is **not** found |
 | `PwdMinLen(<n>)` | number ≤ 65535 | password | UTF-8 length ≥ n |
@@ -398,6 +418,48 @@ Test:
 
 Rules **without** a `Condition` value are catch-alls (match every account) —
 useful as an explicit default rule with its own weight.
+
+### 4.6 Known OU names (IsLocatedIn / IsLocatedBelow)
+
+`IsLocatedIn` and `IsLocatedBelow` accept **two** argument forms:
+
+1. a **GUID string** (with/without `{}`) — `IsLocatedBelow("{11111111-…}")`
+2. a **nice name from `KnownOUs`** — `IsLocatedBelow("IT")`
+3. anything else → parse error: the rule is skipped and a warning event is
+   written (typos stay visible)
+
+```
+HKLM\SOFTWARE\madeByDast\ADpassSvc\KnownOUs
+    "<nice name>" = REG_SZ "<objectGUID>"
+```
+
+The name is resolved to the GUID **once at rule load time** (like group
+aliases). The GUID→DN lookup then runs as usual via the cache / LDAP
+`<GUID=…>` (section 3.5). The list is re-read live; a change re-parses the
+rules so newly added names are picked up without a restart.
+
+Example:
+
+```reg
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\KnownOUs]
+"IT"="{a1b2c3d4-0000-0000-0000-000000000002}"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\02]
+"Condition"="IsLocatedBelow(\"IT\") AND PwdMinLen(14)"
+"Weight"=dword:00000014
+```
+
+Test (the harness needs both mapping steps):
+
+    harness eval "IsLocatedBelow(\"IT\")" --dn "CN=x,OU=IT,OU=Corp,DC=corp,DC=local" --pwd x
+        --oumap "IT={a1b2c3d4-0000-0000-0000-000000000002}"
+        --guidmap "{a1b2c3d4-0000-0000-0000-000000000002}=OU=IT,OU=Corp,DC=corp,DC=local"
+
+In the GUI the **KnownOU** tab manages these entries; the **Add** button
+opens an AD tree browser (OUs and containers with their icons) and inserts
+the selected object with its objectGUID. If a nice name already exists, a
+unique `-1`/`-2` suffix is appended; if the GUID is already present, the
+existing entry is selected instead of duplicating it.
 
 ---
 
@@ -994,11 +1056,24 @@ values (the comparison is case-insensitive).
     harness regex "<pattern>" "<string>" [nocase] test the regex alone
     harness eval "<condition>" --dn <DN> --groups <S1,S2> --pwd <P>
                               [--account A] [--fullname F]
-                              [--guidmap G=DN;…] [--patterns G:rx=Name;…]
+                              [--guidmap G=DN;…] [--oumap name=GUID;…]
+                              [--patterns G:rx=Name;…]
                               evaluate a condition against synthetic data
+                              (--oumap resolves KnownOU nice names at parse time,
+                               --guidmap resolves GUIDs to DNs at evaluation time)
     harness validate <account> <fullname> <pwd> [set|change]   pipe test (service running)
     harness dll <account> <fullname> <pwd> [set|change] [--dll P]  LSASS mock
-    harness stop                                  send the stop token
+    harness pipe validate <account> <fullname> <pwd> [set]     pipe test (as `validate`)
+    harness pipe raw <preset>                      malformed frame presets:
+                              badmagic|badversion|badmsgtype|hugepayload|
+                              sum-mismatch|oddlen|shortframe|garbage|stop-badtoken
+                              -> expect NO-REPLY (disconnect), service stays alive
+    harness pipe server <minlen> [delay_ms] [maxclients]
+                              mock ruleserver on the real pipe: REJECT if the
+                              password is shorter than <minlen>, else ACCEPT;
+                              BUSY when more than <maxclients> are in flight
+                              (use ADPASS_TRUST_ANY_SERVER=1 for the client)
+    harness stop [token]                           send the stop token
     harness mockserver                            impostor pipe (verify DLL defense)
 
 Example for S14 (user account, too-short password):
@@ -1020,6 +1095,8 @@ itself at startup (EventMessageFile = service EXE).
 | 0xC0000106 | ADP_MSG_INTERNAL | Error | internal error (e.g. LDAP/SAM) — the password is accepted in that case |
 | 0x80000107 | ADP_MSG_PATTERNS | Warning | regex error in patterns\ (group + value name) |
 | 0x80000108 | ADP_MSG_CACHE | Warning | cache problems |
+| 0x40000109 | ADP_MSG_KNOWNGROUPS | Information | `Known group aliases reloaded: %1` |
+| 0x4000010A | ADP_MSG_KNOWNOU | Information | `Known OU mappings reloaded: %1` |
 
 **No event contains password content.** Rejects name account, rule ID and
 the failed predicate (e.g. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).

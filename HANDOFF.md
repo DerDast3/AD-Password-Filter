@@ -34,12 +34,13 @@ Passwörter verlassen den DC nie.
 | `pwsvc/rules.c/.h` | DSL-Parser (rekursiv: OR < AND < NOT, Klammern, Funktionsaufrufe, Strings mit `\"`/`\\`), Evaluator (Account-Kontext = Passwort-Prädikate TRUE), `adp_rules_add` (sortiert nach Weight desc), `adp_rule_select` (höchstes Weight; Gleichstand → niedrigere Subkey-Nummer + Reason für Event), `adp_rule_evaluate` (volle Condition, Reason = erstes FALSE-Prädikat); Alias-Resolver-Callback für IsMemberOf |
 | `pwsvc/cache.c` | GUID→DN-Cache: Registry `Cache\Ou\<guid>\{Dn,ResolvedAt}` + `Cache\Epoch`; on-miss + lazy Hintergrund-Refresh (CacheRefreshSec); schreibt `Cache\DomainSid` (aus knowngroups? Nein — aus kg_init/adquery) |
 | `pwsvc/knowngroups.c` | KnownGroups-INIT (seed-if-missing aus `common/knowngroups_seed.h`), Live-Reload (RegQueryInfoKey-Stamp pro Validierung → Reload + Info-Event), Resolver: Alias → RID (Domain-SID + RID) oder volle SID |
+| `pwsvc/knownou.c/.h` | KnownOUs (`KnownOUs\<nice>` = objectGUID), Live-Reload wie KnownGroups (Info-Event 0x4000010A), `ou_resolve` (CI-Name→GUID); kein Seed (site-spezifisch) |
 | `pwsvc/patterns.c` | patterns\<gruppe>\-Baum laden (regex kompiliert REX_NOCASE), Stamp-Change-Detection, `adp_patterns_check` |
-| `pwsvc/events.c` + `messages.mc` | Event-Log Quelle „ADpassSvc" (Application), Message-Table via windmc/mc; IDs: 0x40000101 STARTED, 0x40000102 STOPPED, 0x80000103 REJECT (`account/rule/reason`), 0x80000104 RULE_SKIP, 0x80000105 WEIGHT_TIE, 0xC0000106 INTERNAL, 0x80000107 PATTERNS, 0x80000108 CACHE; **nie Passwortinhalte** |
-| `gui/` | `adpassgui.c` (~2100 Zeilen), `dialogscale.c/h`, `gui.rc`, `resource.h`, `app.manifest` — siehe Abschnitt GUI |
+| `pwsvc/events.c` + `messages.mc` | Event-Log Quelle „ADpassSvc" (Application), Message-Table via windmc/mc; IDs: 0x40000101 STARTED, 0x40000102 STOPPED, 0x80000103 REJECT (`account/rule/reason`), 0x80000104 RULE_SKIP, 0x80000105 WEIGHT_TIE, 0xC0000106 INTERNAL, 0x80000107 PATTERNS, 0x80000108 CACHE, 0x40000109 KNOWNGROUPS, 0x4000010A KNOWNOU; **nie Passwortinhalte** |
+| `gui/` | `adpassgui.c` (~2400 Zeilen), `adbrowse.c/.h` (AD-Baum-Browser: LDAP localhost, TreeView lazy Expand, Modi OU (OUs+Container selektierbar → objectGUID) und Group (Gruppen mit eigenem Icon, nur Gruppen selektierbar → objectSid); Add-Buttons mit eindeutigem `-#`-Namens-Suffix bzw. Selektion des bestehenden Eintrags bei gleichem Wert), `dialogscale.c/h`, `gui.rc` (+ `ou.ico`/`group.ico`), `resource.h`, `app.manifest` — siehe Abschnitt GUI |
 | `test/harness.c` | `selftest` (Protokoll/UTF/SID/Regex/DSL-Batterie), `regex`, `rule`, `eval` (Synthetic-Daten: --dn --groups --pwd --account --fullname --guidmap G=D;… --patterns G:rx=Name;… --domain SID), `validate` (Pipe), `dll` (**LSASS-Mock**: LoadLibrary + PasswordFilter direkt), `stop`, `mockserver` (Impostor-Pipe zum Testen der Server-Identitätsprüfung) |
-| `Makefile` | mingw-w64 Cross-Build: `make all` (dastsPwdFilter.dll, ADpassSvc.exe, harness.exe, ADpassGui.exe), `make test` (natives Host-Selftest) |
-| `build_vs2022.bat` | MSVC-Build: **Reihenfolge [1/6] Resources (mc+rc) VOR den Link-Schritten** (sonst LNK1104 ver_dll.res), /MT statisch, /std:c11, windmc→mc.exe windres→rc.exe; DLL mit advapi32.lib; **[6/6] ADpassGui.exe** mit /SUBSYSTEM:WINDOWS |
+| `Makefile` | mingw-w64 Cross-Build: `make all` (dastsPwdFilter.dll, ADpassSvc.exe, harness.exe, ADpassGui.exe), `make test` (natives Host-Selftest); GUI linkt jetzt auch -lwldap32 (AD-Browser) |
+| `build_vs2022.bat` | MSVC-Build: **Reihenfolge [1/6] Resources (mc+rc) VOR den Link-Schritten** (sonst LNK1104 ver_dll.res), /MT statisch, /std:c11, windmc→mc.exe windres→rc.exe; DLL mit advapi32.lib; Service mit knownou.c; **[6/6] ADpassGui.exe** mit /SUBSYSTEM:WINDOWS + wldap32.lib |
 | `make_release.sh` | Release-Tool: Version aus common/version.h, prüft Release/-Vollständigkeit + PE-x64 + eingebettete Versions-Resource + Frische (vs. build-relevante Commits) + **Signatur-Plausibilität** (FileVersion Feld 3 = Zähler, Feld 4 = Tage seit 1.1.1900, muss ≥ Build-Datum), baut Zip (Binaries + MDs), Tag + GitHub-Release per API (`uploads.github.com` für Assets!), idempotent bei existierendem Release; Optionen --dry-run/--draft/--force |
 | `common/version.h` | **Single Source of Version**: MAJOR/MINOR/PATCH/IS_PRERELEASE/PRERELEASE/STRING (aktuell 0.9.0-beta) |
 | `DOKU.md` | Regel-Referenz (Englisch): Registry-Schema, Formeln, DSL, Regex, **14 Szenarien** als regedit-Blöcke, Pipe-Sicherheit (Kap. 7), Anhang F (Verschlüsselung verworfen) |
@@ -62,9 +63,13 @@ HKLM\SOFTWARE\madeByDast\ADpassSvc
                      MinLength→PwdMinLen(n), RequireUpper→PwdMatch("[A-Z]"),
                      RequireSpecial→PwdMatch("[^A-Za-z0-9]"), ForbidAccountName→NameNotIn("account"))
   patterns\<gruppe>\<frei>  REG_SZ regex (case-insensitive Substring)
+  Patterns\<gruppe>\<frei>  REG_SZ regex (case-insensitive Substring)
   KnownGroups\<nice>  REG_SZ "RID" (nur Ziffern) oder "S-1-…" (volle SID,
-                     auch für Trusts/Trees); INIT seed-if-missing die 16
-                     Well-known-Einträge (512-521 domänen-scoped + S-1-5-32-544..551 BUILTIN)
+                      auch für Trusts/Trees); INIT seed-if-missing die 16
+                      Well-known-Einträge (512-521 domänen-scoped + S-1-5-32-544..551 BUILTIN)
+  KnownOUs\<nice>     REG_SZ objectGUID (32 Hex mit Bindestrichen, {} optional);
+                      Auflösung Name→GUID zur Regel-Ladezeit; Live-Reload
+                      (Änderung → Rules werden neu geparst); kein Seed
   Cache\             DomainSid + Ou\<guid>\{Dn,ResolvedAt} + Epoch (vom Dienst)
   Debug              siehe oben
 
@@ -87,8 +92,10 @@ Fail-open: Winner=∅ → ACCEPT; Parsefehler → Regel skip + Event;
            LDAP/LSA-Fehler → ACCEPT + INTERNAL-Event; Dienst aus → DLL TRUE
 ```
 
-DSL-Funktionen: `IsMemberOf(SID|Alias)`, `IsLocatedIn(GUID)` (Parent-DN ==
-Resolved), `IsLocatedBelow(GUID)` (DN-Suffix, inkl. gleich), `PwdMatch(rx)`,
+DSL-Funktionen: `IsMemberOf(SID|Alias)`, `IsLocatedIn(GUID|KnownOU-Name)`
+(Parent-DN == Resolved), `IsLocatedBelow(GUID|KnownOU-Name)` (DN-Suffix,
+inkl. gleich; Name→GUID einmalig beim Regel-Laden via `adp_set_guid_resolver`,
+unbekannter Name → Parsefehler → Regel skip), `PwdMatch(rx)`,
 `PwdNotMatch(rx)`, `PwdMinLen(n)` (UTF-8-Bytes), `NotLike(gruppe)`,
 `NameNotIn("account"|"fullname")` (feste Schlüsselwörter, <3 Zeichen ignoriert,
 Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
@@ -159,13 +166,39 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
 ## 8. Debug-Infrastruktur
 
 - `HKLM\...\ADpassSvc\Debug`=1 (live) oder `ADPASS_DEBUG=1`:
-  - Dienst: `[dbg]`-Traces auf stderr (RUN-Konsole) + OutputDebugString
+  - Dienst: `[dbg]`-Traces auf stderr (RUN-Konsole) + OutputDebugString;
+    jetzt auch **je Regel** (`rule <id> loaded|SKIPPED: <reason>`), live
+    Reload (`knowngroups/knownou changed -> reparsing rules`), **Stop-Token**
+    (nur Debug-Modus! -> macht den Clean-Shutdown-E2E möglich)
   - DLL: jeder PasswordFilter-Aufruf (Konto, Längen, Connect, Server-Check,
     Verdict) → OutputDebugString + stdout bei Console
   - GUI: `%ProgramData%\madeByDast\ADpassGui.log` (Modell-Load, ListView-
-    Counts, Apply) + `ADPASS_GUI_TAB=0..5` startet direkt auf einem Tab
+    Counts, Apply) + `ADPASS_GUI_TAB=0..6` startet direkt auf einem Tab
+    (Reihenfolge: 0 Rules, 1 Policies, 2 Patterns, 3 KnownOU, 4 KnownGroups,
+    5 Service, 6 Test)
+- **AD-Browser-Mock (kein AD nötig):** `ADPASS_MOCKAD=1` (Sample-Baum
+  corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
+  adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
+  OK enable/disable, OK ignored)
+- **GUI-Test-Hooks (skriptiert):** `ADPASS_GUI_AUTOADD=ou|group` (echter
+  Add-Flow), `ADPASS_GUI_AUTOAPPLY=1`, `ADPASS_GUI_AUTOCHECK=1`;
+  `ADPASS_TRUST_ANY_SERVER=1` (nur harness!) umgeht den Server-Identitäts-
+  Check für den Ruleserver-Mock
+- **Test-Suiten:** `test/wine_e2e.sh` (33 Checks: selftest, eval, Ruleserver-
+  Verdicts REJECT/ACCEPT/SET/BUSY, Fail-open, 9 Malformed-Presets, DLL-Mock,
+  Stop-Token-Shutdown) + `test/wine_gui_test.sh` (19 Checks: Mock-Baum, Add-
+  Flow beide Tabs, Duplikat-Selektion, Namens-Suffix, Apply-Rejection,
+  Check-rules-MessageBox)
+- **winedbg:** Crash-Analyse (`winedbg --gdb` = gdb-Remote-Stub; sonst
+  winedbg direkt, attach + bt)
 - Screenshots unter Wine: `import -window root` (ImageMagick), Analyse via
-  ASCII-Downscale (110x50, das KI-Modell kann PNGs nicht sehen!)
+  ASCII-Downscale (das KI-Modell kann PNGs nicht sehen!). Achtung:
+  `-resize N x M!` (Aspect-Ratio-Freeze) nutzen; Classic-Theme ist sehr
+  kontrastarm — Werte-Scanlines (`-crop Wx1+0+Y -depth 8 txt:-`) sind
+  zuverlässiger als Threshold-ASCII. Fensterliste: `xdotool search --name
+  "" getwindowname %@`; Klicks: `xdotool mousemove --window <id> X Y click 1`.
+  Auflösungsmatrix verifiziert: 1920x1080 → 1150x798, 1280x720 → 805x546,
+  2560x1440 → 1495x1008 (dsz-Scale ~0.67/1.0/1.33, Fenster passen jeweils).
 
 ## 9. Offene Punkte / Roadmap
 
@@ -174,7 +207,10 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
    - `harness.exe validate` mit echtem Konto → Regel-Urteil + Event-Log
    - `harness.exe dll` (LSASS-Mock) → dann erst: `dastsPwdFilter` in
      Notification Packages + **Reboot** → echte Passwortänderung testen
-   - GUI auf dem DC prüfen (KnownGroups 16 Einträge, Patterns rechts)
+   - GUI auf dem DC prüfen: Tab-Reihenfolge (KnownOU links von KnownGroups),
+     **AD-Browser** (Add-Button auf beiden Known-*-Tabs; TreeView mit
+     OU/Gruppen-Icons, echte LDAP-Daten — unter Wine nur Fehlerpfad getestet),
+     Regel-Scan „Check rules", KnownOUs-Apply → Dienst lädt Rules neu
 2. **v1.0.0**: version.h (IS_PRERELEASE=0, PRERELEASE="") → build →
    signieren → make_release.sh → Release.
 3. Ideen/Phase 2: Remote-Registry in der GUI, WM_DPICHANGED-Resizing,
@@ -211,6 +247,9 @@ make all && make test
 export WINEPREFIX=/home/dastalp/.wine-adpass
 wine build/harness.exe selftest
 wine build/harness.exe eval 'IsMemberOf("Domain Admins")' --groups S-1-5-21-100-200-300-512 --pwd x
+wine build/harness.exe eval 'IsLocatedBelow("IT")' --dn "CN=x,OU=IT,OU=Corp,DC=corp,DC=local" --pwd x \
+  --oumap 'IT={a1b2c3d4-0000-0000-0000-000000000002}' \
+  --guidmap '{a1b2c3d4-0000-0000-0000-000000000002}=OU=IT,OU=Corp,DC=corp,DC=local'   # → TRUE
 (Xvfb :99 -screen 0 1920x1080x24 >/dev/null 2>&1 &)
 DISPLAY=:99 wine build/ADpassGui.exe &   # + Screenshot: import -window root
 
@@ -226,11 +265,54 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
 
 ## 12. Aktueller Stand konkret (Stand dieses Handoffs)
 
-- Alle Features implementiert, mingw-Build 0 Warnungen, SELFTEST OK,
-  Host- + Wine-Smoke-Tests grün, alles gepusht (main = origin/main).
+- **Neu in dieser Session (Test-Offensive):**
+  - **Gefundener + gefixter Bug:** AD-Browser-OK-Handler akzeptierte jede
+    Selektion (auch bei disabled-Button, z.B. OU im Group-Modus via
+    Tastatur/PostMessage) → Handler validiert jetzt selbst nach
+    (`[adbrowse] OK ignored`-Trace).
+  - `test/wine_e2e.sh` (33 Checks, grün) + `test/wine_gui_test.sh`
+    (19 Checks, grün, idempotent) — siehe Abschnitt 8.
+  - `harness pipe server/raw/stop <token>` (Mock-Ruleserver mit echter
+    BUSY/REJECT-Semantik, Malformed-Frame-Presets, Stop-Token als Argument);
+    `ADPASS_TRUST_ANY_SERVER=1` als Test-Bypass für den Identitäts-Check.
+  - `[dbg]`-Traces: load_rules je Regel, kg/ou-Reload, Stop-Token.
+  - Mock-AD-Modus im Browser (`ADPASS_MOCKAD`, `ADPASS_MOCKAD_PICK`) +
+    GUI-Hooks (`ADPASS_GUI_AUTOADD/AUTOAPPLY/AUTOCHECK`).
+  - Host-Selftest erweitert: Proto-adversarial (magic/version/msgtype/
+    oversize/sum/short), `adp_guid_valid`-Batterie, `adp_unique_name`
+    (nach common/util.c extrahiert), DSL: GUID-Trim, Weight-Sortierung,
+    Tie-Break; gui_apply loggt Validation-Fehler jetzt ins dbg-Log.
+  - **Bewusst nicht unter Wine testbar:** echtes AD (REJECT-Verdict via
+    echtem Dienst — LsaLookup schlägt fehl → Fail-open), DLL-Identitäts-
+    check gegen Impostor (DACL denied vor dem Check), Event-Log-Inhalte.
+- **KnownOU + AD-Browser + Regel-Scan (vorherige Session):**
+  - `KnownOUs\<nice>` = objectGUID; `IsLocatedIn/Below` akzeptieren jetzt
+    GUID **oder** KnownOU-Name (Auflösung zur Regel-Ladezeit; unbekannter
+    Name → Parsefehler → Regel skip + RULE_SKIP). Live-Reload von
+    KnownGroups **oder** KnownOUs triggert `load_rules()`.
+  - GUI: 7 Tabs, Reihenfolge Rules/Policies/Patterns/**KnownOU**/
+    KnownGroups/Service/Test; KnownOU-Tab mit ListView + Live-GUID-Validierung;
+    Add-Button auf beiden Known-*-Tabs öffnet den AD-Baum-Browser
+    (`gui/adbrowse.c`, wldap32, OUs+Container bzw. Gruppen mit eigenem Icon,
+    OK nur beim passenden Typ; Einfügen mit eindeutigem `-#`-Suffix,
+    bei schon vorhandenem Wert wird der bestehende Eintrag selektiert);
+    „Check rules"-Button im Rules-Tab (AST-Walk, findet alle nicht
+    auflösbaren Namen, MessageBox-Report).
+  - `adp_guid_valid()` jetzt in common/util.c (cache.c nutzt sie mit).
+  - harness: `eval --oumap` + neue Selftests (OU-Name-Auflösung, Fehlerfälle).
+- Verifiziert: mingw 0 Warnungen, Host- + Wine-SELFTEST OK, `--oumap`-evals
+  TRUE/NO-RULE/Parsefehler korrekt, Wine-GUI: beide Tabs + Browse-
+  Fehler-MessageBox + Check-rules-MessageBox getestet (echtes AD-Browse
+  nur auf dem DC möglich), Dienst-Roundtrip grün.
 - Release `v0.9.0-beta` auf GitHub enthält Binaries vom Stand VOR GUI/
-  KnownGroups/RUN — **Assets sind veraltet**; nach dem nächsten
+  KnownGroups/RUN/KnownOU — **Assets sind veraltet**; nach dem nächsten
   signierten Build Assets aktualisieren (Assets löschen + neu hochladen
   + Body-Patch — make_release.sh bricht bei existierenden Assets ab,
   dann manuell per API wie in Session 1 gemacht).
-- Wartend auf: DC-Praxistest + GUI-Test des Users (neuester Build!).
+- Wartend auf: DC-Praxistest + GUI-Test des Users (neuester Build! —
+  siehe Liste in Abschnitt 9.1); **Änderungen seit letztem Release auch
+  per SFTP an den User übergeben** (gui/adpassgui.c, gui/adbrowse.c/.h,
+  gui/gui.rc, gui/resource.h, gui/ou.ico, gui/group.ico, pwsvc/knownou.c/.h,
+  pwsvc/rules.c, pwsvc/rules.h, pwsvc/pwsvc.c, pwsvc/cache.c,
+  pwsvc/messages.mc, common/util.c/.h, test/harness.c, Makefile,
+  build_vs2022.bat).
