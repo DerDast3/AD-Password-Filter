@@ -102,6 +102,22 @@ static void test_rex(void)
     check(rex_compile("a)", 0, err, sizeof(err)) == NULL, "a) rejected");
 }
 
+static int test_ou_resolve(void *user, const char *name, const char **guid_out)
+{
+    struct { const char *n; const char *g; } *map = (void *)user;
+    int i;
+
+    if (!map)
+        return -1;
+    for (i = 0; map[i].n; i++) {
+        if (adp_ci_eq(map[i].n, name)) {
+            *guid_out = map[i].g;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static int test_guidmap_resolve(void *user, const char *guid, const char **dn)
 {
     struct { const char *g; const char *d; } *map = (void *)user;
@@ -206,6 +222,10 @@ static void test_dsl(void)
         { "{a1b2c3d4-0000-0000-0000-000000000002}", "OU=IT,OU=Corp,DC=corp,DC=local" },
         { NULL, NULL }
     };
+    static struct { const char *n, *g; } oumap[] = {
+        { "IT-OU", "{a1b2c3d4-0000-0000-0000-000000000002}" },
+        { NULL, NULL }
+    };
     static struct { const char *grp, *pat, *val; } patterns[] = {
         { "common", "qwertz", "kbd-row" },
         { "common", "123", "digits" },
@@ -215,6 +235,20 @@ static void test_dsl(void)
     const char *adm = "S-1-5-21-100-200-300-512";
 
     adp_set_group_alias_resolver(test_alias_resolver, (void *)"S-1-5-21-100-200-300");
+    adp_set_guid_resolver(test_ou_resolve, (void *)oumap);
+    check(adp_parse_condition("IsLocatedIn(\"IT-OU\")", NULL, 0) != NULL, "known OU name resolves");
+    check(adp_parse_condition("IsLocatedIn(\"NoSuchOU\")", NULL, 0) == NULL, "unknown OU name rejected");
+    check(adp_parse_condition("IsLocatedIn(\"{a1b2c3d4-0000-0000-0000-000000000002}\")", NULL, 0) != NULL, "plain GUID accepted");
+    check(adp_parse_condition("IsLocatedIn(\"not-a-guid\")", NULL, 0) == NULL, "invalid GUID rejected");
+    test_eval("IsLocatedBelow(\"IT-OU\")",
+              "CN=jdoe,OU=IT,OU=Corp,DC=corp,DC=local", "x", NULL, "x", guidmap, NULL, 1);
+    test_eval("IsLocatedIn(\"IT-OU\")",
+              "CN=jdoe,OU=IT,OU=Corp,DC=corp,DC=local", "x", NULL, "x", guidmap, NULL, 1);
+    test_eval("IsLocatedIn(\"IT-OU\")",
+              "CN=jdoe,OU=Sales,OU=Corp,DC=corp,DC=local", "x", NULL, "x", guidmap, NULL, 0);
+    adp_set_guid_resolver(test_ou_resolve, (void *)NULL);
+    check(adp_parse_condition("IsLocatedIn(\"IT-OU\")", NULL, 0) == NULL, "unresolved OU name rejected without map");
+    adp_set_guid_resolver(test_ou_resolve, (void *)oumap);
     test_eval("IsMemberOf(\"Domain Admins\")", "CN=x,DC=c", "x", adm, "x", NULL, NULL, 1);
     test_eval("IsMemberOf(\"Domain Admins\")", "CN=x,DC=c", "x", "S-1-5-21-100-200-300-513", "x", NULL, NULL, 0);
     test_eval("IsMemberOf(\"Administrators\")", "CN=x,DC=c", "x", "S-1-5-32-544", "x", NULL, NULL, 1);
@@ -258,6 +292,74 @@ static void test_dsl(void)
         check(adp_parse_condition("IsMemberOf(\"S-1-5-32-544\") Extra", err, sizeof(err)) == NULL, "trailing junk rejected");
         check(adp_parse_condition("(IsMemberOf(\"S-1-5-32-544\"))", err, sizeof(err)) == NULL ? 0 : 1, "parens accepted");
     }
+    {
+        adp_node *ast = adp_parse_condition("IsLocatedIn(\" {a1b2c3d4-0000-0000-0000-000000000002}\")", NULL, 0);
+        adp_rule *rules = NULL;
+        const adp_rule *sel;
+        adp_eval_ctx ctx;
+        char dn[] = "CN=jdoe,OU=IT,OU=Corp,DC=corp,DC=local";
+        int result;
+
+        check(ast != NULL, "leading space GUID trimmed and resolved");
+        if (ast) {
+            memset(&ctx, 0, sizeof(ctx));
+            ctx.dn = dn;
+            ctx.parent_dn = adp_dn_parent(dn);
+            ctx.password = "x";
+            ctx.resolve_guid = test_guidmap_resolve;
+            ctx.user = (void *)guidmap;
+            adp_rules_add(&rules, "01", 1, ast);
+            sel = adp_rule_select(rules, &ctx);
+            result = sel ? adp_rule_evaluate(sel, &ctx) : -1;
+            check(result == 1, "trimmed GUID evaluates");
+            adp_rules_free(rules);
+        }
+    }
+    {
+        adp_rule *rules = NULL;
+        adp_node *a1 = adp_parse_condition("PwdMinLen(1)", NULL, 0);
+        adp_node *a2 = adp_parse_condition("PwdMinLen(2)", NULL, 0);
+        adp_node *a3 = adp_parse_condition("PwdMinLen(3)", NULL, 0);
+        adp_eval_ctx ctx;
+        const adp_rule *sel;
+
+        check(adp_rules_add(&rules, "01", 10, a1) == 0, "rules_add 1");
+        check(adp_rules_add(&rules, "02", 30, a2) == 0, "rules_add 2");
+        check(adp_rules_add(&rules, "03", 20, a3) == 0, "rules_add 3");
+        check(rules && adp_ci_eq(rules->id, "02") && rules->next && adp_ci_eq(rules->next->id, "03"),
+              "rules sorted by weight desc");
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.dn = "";
+        ctx.password = "abcd";
+        sel = adp_rule_select(rules, &ctx);
+        check(sel && adp_ci_eq(sel->id, "02"), "max weight wins");
+        adp_rules_free(rules);
+    }
+    {
+        adp_rule *rules = NULL;
+        adp_node *a1 = adp_parse_condition("PwdMinLen(1)", NULL, 0);
+        adp_node *a2 = adp_parse_condition("PwdMinLen(1)", NULL, 0);
+        adp_eval_ctx ctx;
+        const adp_rule *sel;
+
+        adp_rules_add(&rules, "01", 5, a1);
+        adp_rules_add(&rules, "02", 5, a2);
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.dn = "";
+        ctx.password = "x";
+        sel = adp_rule_select(rules, &ctx);
+        check(sel && adp_ci_eq(sel->id, "01"), "tie -> lower subkey number");
+        check(strstr(ctx.reason, "equal weight") != NULL, "tie reason recorded");
+        adp_rules_free(rules);
+    }
+}
+
+static void put32_self(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu);
+    p[3] = (uint8_t)((v >> 24) & 0xffu);
 }
 
 static void test_proto(void)
@@ -281,6 +383,50 @@ static void test_proto(void)
     check(adp_frame_build(ADPASS_MSG_VALIDATE, 0, 5, 3, 3, data, 10, out, sizeof(out), &out_len) != 0, "len mismatch rejected");
     out[0] ^= 0xFF;
     check(adp_frame_parse(out, out_len, &hdr, &payload, &payload_len) != 0, "bad magic rejected");
+    out[0] ^= 0xFF;
+    check(adp_frame_header_check(out, out_len, &hdr) == 0, "header check ok");
+
+    out[4] ^= 0xFF;
+    check(adp_frame_header_check(out, out_len, &hdr) != 0, "bad version rejected");
+    out[4] ^= 0xFF;
+    out[8] = 9;
+    check(adp_frame_header_check(out, out_len, &hdr) != 0, "unknown msgtype rejected");
+    out[8] = (uint8_t)ADPASS_MSG_VALIDATE;
+    out[28] = 0xFF;
+    out[29] = 0xFF;
+    check(adp_frame_header_check(out, out_len, &hdr) != 0, "oversize payload_len rejected");
+    out[28] = 10;
+    out[29] = 0;
+    out[16] = 0;
+    check(adp_frame_header_check(out, out_len, &hdr) != 0, "length sum mismatch rejected");
+    out[16] = 4;
+    out[24] = 0;
+    check(adp_frame_header_check(out, out_len, &hdr) != 0, "pwd_len mismatch rejected");
+    out[24] = 3;
+    check(adp_frame_header_check(out, 31, &hdr) != 0, "short buffer rejected");
+    {
+        uint8_t big[ADPASS_HEADER_SIZE + 8];
+        memset(big, 0, sizeof(big));
+        put32_self(big, ADPASS_MAGIC);
+        put32_self(big + 4, ADPASS_VERSION);
+        put32_self(big + 8, ADPASS_MSG_VALIDATE);
+        put32_self(big + 16, 4);
+        put32_self(big + 24, 4);
+        put32_self(big + 28, 8);
+        check(adp_frame_parse(big, sizeof(big), &hdr, &payload, &payload_len) == 0, "max boundary ok");
+        put32_self(big + 20, 4);
+        check(adp_frame_parse(big, sizeof(big), &hdr, &payload, &payload_len) != 0, "payload overflow rejected");
+    }
+    {
+        uint8_t odd[ADPASS_HEADER_SIZE + 4];
+        memset(odd, 0, sizeof(odd));
+        put32_self(odd, ADPASS_MAGIC);
+        put32_self(odd + 4, ADPASS_VERSION);
+        put32_self(odd + 8, ADPASS_MSG_VALIDATE);
+        put32_self(odd + 16, 3);
+        put32_self(odd + 28, 3);
+        check(adp_frame_parse(odd, sizeof(odd), &hdr, &payload, &payload_len) == 0, "odd-length structurally ok");
+    }
 }
 
 static void test_util(void)
@@ -304,6 +450,46 @@ static void test_util(void)
         check(n == 1 + 2 + 4, "utf16->utf8 len");
         free(u8);
     }
+    check(adp_guid_valid("{a1b2c3d4-0000-0000-0000-000000000001}"), "guid braces");
+    check(adp_guid_valid("a1b2c3d4-0000-0000-0000-000000000001"), "guid bare");
+    check(adp_guid_valid("A1B2C3D4-0000-0000-0000-000000000001"), "guid uppercase");
+    check(!adp_guid_valid("a1b2c3d4-0000-0000-0000-00000000001"), "guid too short");
+    check(!adp_guid_valid("a1b2c3d4-0000-0000-0000-0000000000011"), "guid too long");
+    check(!adp_guid_valid("a1b2c3d4_0000-0000-0000-000000000001"), "guid bad char");
+    check(!adp_guid_valid("a1b2c3d4-0000-0000-0000-00000000-001"), "guid 5 dashes");
+    check(!adp_guid_valid("a1b2c3d40000000000000000000000001"), "guid no dashes");
+    check(!adp_guid_valid(""), "guid empty");
+    check(!adp_guid_valid(NULL), "guid null");
+}
+
+static int unique_exists(void *user, const char *name)
+{
+    static const char *taken[] = { "IT", "IT-1", "IT-2", "LongName", NULL };
+    int i;
+
+    (void)user;
+    for (i = 0; taken[i]; i++)
+        if (adp_ci_eq(taken[i], name))
+            return 1;
+    return 0;
+}
+
+static void test_unique_name(void)
+{
+    char out[64];
+
+    adp_unique_name("Sales", unique_exists, NULL, out, sizeof(out));
+    check(adp_ci_eq(out, "Sales"), "unique no collision");
+    adp_unique_name("IT", unique_exists, NULL, out, sizeof(out));
+    check(adp_ci_eq(out, "IT-3"), "unique first free suffix");
+    adp_unique_name("it", unique_exists, NULL, out, sizeof(out));
+    check(adp_ci_eq(out, "IT-3"), "unique case-insensitive");
+    adp_unique_name("LongName", unique_exists, NULL, out, sizeof(out));
+    check(adp_ci_eq(out, "LongName-1"), "unique new name after taken");
+    adp_unique_name("LongName", unique_exists, NULL, out, 6);
+    check(adp_ci_eq(out, "LongName") || adp_ci_eq(out, "LongN"), "unique cap respected");
+    adp_unique_name("", unique_exists, NULL, out, sizeof(out));
+    check(adp_ci_eq(out, ""), "unique empty base");
 }
 
 #ifdef _WIN32
@@ -316,6 +502,61 @@ static char *utf8_from_wide(const wchar_t *w)
     else if (s)
         s[0] = 0;
     return s;
+}
+
+static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict);
+static HANDLE pipe_open_plain(void);
+
+static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
+{
+    HANDLE h;
+    OVERLAPPED ov;
+    DWORD n = 0;
+
+    h = pipe_open_plain();
+    if (!h)
+        return -1;
+    memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent) {
+        CloseHandle(h);
+        return -1;
+    }
+    if (!WriteFile(h, frame, frame_len, NULL, &ov)) {
+        if (GetLastError() != ERROR_IO_PENDING ||
+            !GetOverlappedResult(h, &ov, &n, TRUE)) {
+            CloseHandle(ov.hEvent);
+            CloseHandle(h);
+            return -1;
+        }
+    }
+    ResetEvent(ov.hEvent);
+    n = 0;
+    if (!ReadFile(h, verdict, sizeof(uint32_t), NULL, &ov)) {
+        if (GetLastError() != ERROR_IO_PENDING ||
+            !GetOverlappedResult(h, &ov, &n, TRUE)) {
+            CloseHandle(ov.hEvent);
+            CloseHandle(h);
+            return -1;
+        }
+    }
+    CloseHandle(ov.hEvent);
+    CloseHandle(h);
+    return 0;
+}
+
+static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict);
+static HANDLE pipe_open_plain(void);
+
+static int pipe_call_any(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
+{
+    /* Test bypass: ADPASS_TRUST_ANY_SERVER=1 skips the server identity check
+       so the mock ruleserver (harness pipe server) can be used. The DLL's
+       production path (adp_pipe_call) always enforces the check. */
+    char v[8];
+    if (GetEnvironmentVariableA("ADPASS_TRUST_ANY_SERVER", v, sizeof(v)) > 0 && v[0] != '0')
+        return pipe_call_plain(frame, frame_len, verdict);
+    return adp_pipe_call(frame, frame_len, verdict);
 }
 
 static int cmd_validate(const char *account, const char *fullname, const char *password, int set_flag)
@@ -360,7 +601,7 @@ static int cmd_validate(const char *account, const char *fullname, const char *p
     if (adp_frame_build(ADPASS_MSG_VALIDATE, flags, alen, flen, plen, frame + ADPASS_HEADER_SIZE,
                         payload_len, frame, ADPASS_HEADER_SIZE + payload_len, &frame_len) != 0) {
         printf("frame build failed\n");
-    } else if (adp_pipe_call(frame, frame_len, &verdict) != 0) {
+    } else if (pipe_call_any(frame, frame_len, &verdict) != 0) {
         printf("pipe call failed (is ADpassSvc running?)\n");
     } else {
         printf("verdict: %s (%u)\n", verdict == ADPASS_VERDICT_ACCEPT ? "ACCEPT" :
@@ -378,16 +619,20 @@ done:
     return rc;
 }
 
-static int cmd_stop(void)
+static int cmd_stop(const char *token_arg)
 {
     uint8_t frame[ADPASS_HEADER_SIZE + ADPASS_STOP_TOKEN_CHARS];
     uint32_t frame_len, verdict = 0;
     char token[128];
 
-    printf("stop token: ");
-    if (!fgets(token, sizeof(token), stdin))
-        return 1;
-    token[strcspn(token, "\r\n")] = 0;
+    if (token_arg && *token_arg) {
+        snprintf(token, sizeof(token), "%s", token_arg);
+    } else {
+        printf("stop token: ");
+        if (!fgets(token, sizeof(token), stdin))
+            return 1;
+        token[strcspn(token, "\r\n")] = 0;
+    }
     {
         uint8_t payload[ADPASS_STOP_TOKEN_CHARS];
         memset(payload, 0, sizeof(payload));
@@ -402,6 +647,313 @@ static int cmd_stop(void)
     }
     printf("stop message sent.\n");
     return 0;
+}
+
+static HANDLE pipe_open_plain(void)
+{
+    HANDLE h = CreateFileW(ADPASS_PIPE_NAME_W, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        printf("CONNECT-FAILED (error %lu)\n", (unsigned long)GetLastError());
+        return NULL;
+    }
+    return h;
+}
+
+static int pipe_write_all(HANDLE h, const uint8_t *buf, DWORD len)
+{
+    OVERLAPPED ov;
+    DWORD n = 0;
+    int ok;
+
+    memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent)
+        return 0;
+    ok = WriteFile(h, buf, len, NULL, &ov);
+    if (!ok && GetLastError() == ERROR_IO_PENDING)
+        ok = (WaitForSingleObject(ov.hEvent, 5000) == WAIT_OBJECT_0) &&
+             GetOverlappedResult(h, &ov, &n, FALSE);
+    CloseHandle(ov.hEvent);
+    return ok;
+}
+
+static int pipe_try_read_verdict(HANDLE h, uint32_t *verdict)
+{
+    OVERLAPPED ov;
+    DWORD n = 0;
+    int ok;
+
+    memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent)
+        return 0;
+    ok = ReadFile(h, verdict, sizeof(uint32_t), NULL, &ov);
+    if (!ok && GetLastError() == ERROR_IO_PENDING) {
+        DWORD w = WaitForSingleObject(ov.hEvent, 4000);
+        if (w != WAIT_OBJECT_0) {
+            CancelIoEx(h, &ov);
+            CloseHandle(ov.hEvent);
+            return 0;
+        }
+        ok = GetOverlappedResult(h, &ov, &n, FALSE);
+    }
+    CloseHandle(ov.hEvent);
+    return ok && n == sizeof(uint32_t);
+}
+
+static int cmd_pipe_raw(const char *preset)
+{
+    HANDLE h;
+    uint8_t buf[ADPASS_HEADER_SIZE + 128];
+    uint32_t len = 0, verdict = 0xFFFFFFFFu;
+    int got;
+
+    memset(buf, 0, sizeof(buf));
+    if (strcmp(preset, "badmagic") == 0) {
+        put32_self(buf, 0xDEADBEEFu);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, ADPASS_MSG_VALIDATE);
+        len = ADPASS_HEADER_SIZE;
+    } else if (strcmp(preset, "badversion") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, 2);
+        put32_self(buf + 8, ADPASS_MSG_VALIDATE);
+        len = ADPASS_HEADER_SIZE;
+    } else if (strcmp(preset, "badmsgtype") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, 7);
+        len = ADPASS_HEADER_SIZE;
+    } else if (strcmp(preset, "hugepayload") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, ADPASS_MSG_VALIDATE);
+        put32_self(buf + 28, 0xFFFFFFFFu);
+        len = ADPASS_HEADER_SIZE;
+    } else if (strcmp(preset, "sum-mismatch") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, ADPASS_MSG_VALIDATE);
+        put32_self(buf + 16, 4);
+        put32_self(buf + 28, 0);
+        len = ADPASS_HEADER_SIZE;
+    } else if (strcmp(preset, "oddlen") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, ADPASS_MSG_VALIDATE);
+        put32_self(buf + 16, 3);
+        put32_self(buf + 28, 3);
+        memcpy(buf + ADPASS_HEADER_SIZE, "abc", 3);
+        len = ADPASS_HEADER_SIZE + 3;
+    } else if (strcmp(preset, "shortframe") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, ADPASS_MSG_VALIDATE);
+        put32_self(buf + 16, 4);
+        put32_self(buf + 28, 4);
+        len = 20;
+    } else if (strcmp(preset, "garbage") == 0) {
+        memset(buf, 'A', 64);
+        len = 64;
+    } else if (strcmp(preset, "stop-badtoken") == 0) {
+        put32_self(buf, ADPASS_MAGIC);
+        put32_self(buf + 4, ADPASS_VERSION);
+        put32_self(buf + 8, ADPASS_MSG_STOP);
+        put32_self(buf + 28, ADPASS_STOP_TOKEN_CHARS);
+        memset(buf + ADPASS_HEADER_SIZE, 'z', ADPASS_STOP_TOKEN_CHARS);
+        len = ADPASS_HEADER_SIZE + ADPASS_STOP_TOKEN_CHARS;
+    } else {
+        printf("unknown raw preset '%s'\n", preset);
+        return 2;
+    }
+
+    h = pipe_open_plain();
+    if (!h)
+        return 1;
+    if (!pipe_write_all(h, buf, len)) {
+        printf("raw %s: WRITE-FAILED (error %lu)\n", preset, (unsigned long)GetLastError());
+        DisconnectNamedPipe(h);
+        CloseHandle(h);
+        return 1;
+    }
+    got = pipe_try_read_verdict(h, &verdict);
+    if (got)
+        printf("raw %s: REPLY verdict=%u\n", preset, (unsigned)verdict);
+    else
+        printf("raw %s: NO-REPLY (disconnected/timeout)\n", preset);
+    FlushFileBuffers(h);
+    DisconnectNamedPipe(h);
+    CloseHandle(h);
+    return got ? 1 : 0;
+}
+
+typedef struct {
+    HANDLE pipe;
+    HANDLE sem;
+    int minlen;
+    int delay_ms;
+} rulesrv_job;
+
+static void rulesrv_read_full(HANDLE h, uint8_t *buf, DWORD len)
+{
+    DWORD got = 0, n = 0;
+
+    while (got < len && ReadFile(h, buf + got, len - got, &n, NULL) && n > 0)
+        got += n;
+}
+
+static DWORD WINAPI rulesrv_client(LPVOID arg)
+{
+    rulesrv_job *j = (rulesrv_job *)arg;
+    HANDLE ev;
+    OVERLAPPED ov;
+    uint8_t *frame;
+    adp_frame_header hdr;
+    const uint8_t *payload;
+    uint32_t payload_len;
+    uint32_t verdict;
+    DWORD transferred = 0;
+
+    ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    frame = (uint8_t *)malloc(ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD);
+    if (!ev || !frame) {
+        if (ev) CloseHandle(ev);
+        if (frame) free(frame);
+        free(j);
+        return 0;
+    }
+
+    if (WaitForSingleObject(j->sem, 2000) != WAIT_OBJECT_0) {
+        verdict = ADPASS_VERDICT_BUSY;
+        memset(&ov, 0, sizeof(ov));
+        ov.hEvent = ev;
+        ResetEvent(ev);
+        if (!WriteFile(j->pipe, &verdict, sizeof(verdict), NULL, &ov) && GetLastError() == ERROR_IO_PENDING)
+            GetOverlappedResult(j->pipe, &ov, &transferred, TRUE);
+        goto out;
+    }
+
+    rulesrv_read_full(j->pipe, frame, ADPASS_HEADER_SIZE);
+    if (adp_frame_header_check(frame, ADPASS_HEADER_SIZE, &hdr) != 0)
+        goto release;
+    rulesrv_read_full(j->pipe, frame + ADPASS_HEADER_SIZE, hdr.payload_len);
+    if (adp_frame_parse(frame, ADPASS_HEADER_SIZE + hdr.payload_len, &hdr, &payload, &payload_len) != 0)
+        goto release;
+    if (hdr.msg_type == ADPASS_MSG_STOP) {
+        goto release;
+    }
+    if ((hdr.account_len % 2) || (hdr.fullname_len % 2) || (hdr.pwd_len % 2))
+        goto release;
+    verdict = (hdr.pwd_len / 2 >= (uint32_t)j->minlen) ? ADPASS_VERDICT_ACCEPT : ADPASS_VERDICT_REJECT;
+    if (j->delay_ms)
+        Sleep(j->delay_ms);
+    {
+        memset(&ov, 0, sizeof(ov));
+        ov.hEvent = ev;
+        ResetEvent(ev);
+        if (!WriteFile(j->pipe, &verdict, sizeof(verdict), NULL, &ov) && GetLastError() == ERROR_IO_PENDING)
+            GetOverlappedResult(j->pipe, &ov, &transferred, TRUE);
+    }
+release:
+    ReleaseSemaphore(j->sem, 1, NULL);
+out:
+    FlushFileBuffers(j->pipe);
+    DisconnectNamedPipe(j->pipe);
+    CloseHandle(j->pipe);
+    CloseHandle(ev);
+    free(frame);
+    free(j);
+    return 0;
+}
+
+static int cmd_pipe_server(int minlen, int delay_ms, int maxclients)
+{
+    HANDLE pipes[2] = { NULL, NULL };
+    HANDLE events[2] = { NULL, NULL };
+    HANDLE sem;
+    int i;
+
+    sem = CreateSemaphoreW(NULL, maxclients, maxclients, NULL);
+    if (!sem) {
+        printf("CreateSemaphore failed\n");
+        return 1;
+    }
+    printf("ruleserver listening on %ls (minlen=%d delay=%d maxclients=%d)\n",
+           ADPASS_PIPE_NAME_W, minlen, delay_ms, maxclients);
+    fflush(stdout);
+    for (;;) {
+        for (i = 0; i < 2; i++) {
+            if (pipes[i])
+                continue;
+            pipes[i] = CreateNamedPipeW(ADPASS_PIPE_NAME_W, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                        PIPE_TYPE_BYTE | PIPE_WAIT, 2, 4096, 4096, 0, NULL);
+            if (pipes[i] == INVALID_HANDLE_VALUE) {
+                pipes[i] = NULL;
+                continue;
+            }
+            events[i] = CreateEventW(NULL, TRUE, FALSE, NULL);
+            {
+                OVERLAPPED ov;
+                memset(&ov, 0, sizeof(ov));
+                ov.hEvent = events[i];
+                if (!ConnectNamedPipe(pipes[i], &ov) && GetLastError() != ERROR_IO_PENDING &&
+                    GetLastError() != ERROR_PIPE_CONNECTED) {
+                    CloseHandle(pipes[i]);
+                    CloseHandle(events[i]);
+                    pipes[i] = NULL;
+                    events[i] = NULL;
+                }
+            }
+        }
+        WaitForMultipleObjects(2, events, FALSE, 10000);
+        for (i = 0; i < 2; i++) {
+            if (pipes[i] && events[i] && WaitForSingleObject(events[i], 0) == WAIT_OBJECT_0) {
+                rulesrv_job *j = (rulesrv_job *)malloc(sizeof(rulesrv_job));
+                CloseHandle(events[i]);
+                if (j) {
+                    j->pipe = pipes[i];
+                    j->sem = sem;
+                    j->minlen = minlen;
+                    j->delay_ms = delay_ms;
+                    if (!CreateThread(NULL, 0, rulesrv_client, j, 0, NULL))
+                        free(j);
+                }
+                pipes[i] = NULL;
+                events[i] = NULL;
+            }
+        }
+    }
+}
+
+static int cmd_pipe(int argc, char **argv)
+{
+    if (argc < 3) {
+        printf("usage: harness pipe validate <account> <fullname> <password> [set]\n"
+               "       harness pipe raw <badmagic|badversion|badmsgtype|hugepayload|sum-mismatch|oddlen|shortframe|garbage|stop-badtoken>\n"
+               "       harness pipe server <minlen> [delay_ms] [maxclients]\n");
+        return 2;
+    }
+    if (strcmp(argv[2], "validate") == 0) {
+        if (argc < 6)
+            return 2;
+        return cmd_validate(argv[3], argv[4], argv[5], argc > 6 && strcmp(argv[6], "set") == 0);
+    }
+    if (strcmp(argv[2], "raw") == 0) {
+        if (argc < 4)
+            return 2;
+        return cmd_pipe_raw(argv[3]);
+    }
+    if (strcmp(argv[2], "server") == 0) {
+        int minlen = argc > 3 ? atoi(argv[3]) : 8;
+        int delay = argc > 4 ? atoi(argv[4]) : 0;
+        int maxc = argc > 5 ? atoi(argv[5]) : 2;
+        if (minlen < 0 || delay < 0 || maxc < 1 || maxc > 64)
+            return 2;
+        return cmd_pipe_server(minlen, delay, maxc);
+    }
+    printf("unknown pipe subcommand '%s'\n", argv[2]);
+    return 2;
 }
 
 #endif
@@ -566,6 +1118,8 @@ static void selftest(void)
     test_proto();
     printf("[util]\n"); fflush(stdout);
     test_util();
+    printf("[unique]\n"); fflush(stdout);
+    test_unique_name();
     printf("[sid]\n"); fflush(stdout);
     test_sid_host();
     printf("[rex]\n"); fflush(stdout);
@@ -587,12 +1141,16 @@ static int real_main(int argc, char **argv)
                "  harness selftest\n"
                "  harness regex <pattern> <string> [nocase]\n"
                "  harness rule <condition>\n"
-               "  harness eval <condition> [--dn D] [--groups S1,S2] [--pwd P] [--account A]\n"
-               "                   [--fullname F] [--guidmap G=D;...] [--patterns G:P=V;...] [--domain <SID>]\n"
+                "  harness eval <condition> [--dn D] [--groups S1,S2] [--pwd P] [--account A]\n"
+                "                   [--fullname F] [--guidmap G=D;...] [--oumap N=G;...]\n"
+                "                   [--patterns G:P=V;...] [--domain <SID>]\n"
 #ifdef _WIN32
                "  harness validate <account> <fullname> <password> [set|change]\n"
                "  harness dll <account> <fullname> <password> [set|change] [--dll <path>]\n"
-               "  harness stop\n"
+               "  harness pipe validate <account> <fullname> <password> [set]\n"
+               "  harness pipe raw <badmagic|badversion|badmsgtype|hugepayload|sum-mismatch|oddlen|shortframe|garbage|stop-badtoken>\n"
+               "  harness pipe server <minlen> [delay_ms] [maxclients]\n"
+               "  harness stop [token]\n"
 #ifdef _WIN32
                "  harness mockserver  (impostor pipe to verify the DLL server check)\n"
 #endif
@@ -639,8 +1197,9 @@ static int real_main(int argc, char **argv)
         const char *dn = NULL, *pwd = NULL, *groups = NULL, *account = NULL, *fullname = NULL;
         const char *domain_sid = "S-1-5-21-100-200-300";
         static struct { const char *g; const char *d; } guidmap[32];
+        static struct { const char *n; const char *g; } oumap[32];
         static struct { const char *grp, *pat, *val; } pats[32];
-        int nguid = 0, npat = 0;
+        int nguid = 0, nou = 0, npat = 0;
 
         if (argc < 3)
             return 2;
@@ -666,6 +1225,22 @@ static int real_main(int argc, char **argv)
                     }
                 }
                 guidmap[nguid].g = NULL;
+            } else if (strcmp(argv[i], "--oumap") == 0) {
+                char *s = strdup(argv[i + 1]), *p, *next;
+                for (p = s; p && nou < 31; p = next) {
+                    char *eq;
+                    next = strchr(p, ';');
+                    if (next)
+                        *next++ = 0;
+                    eq = strchr(p, '=');
+                    if (eq) {
+                        *eq = 0;
+                        oumap[nou].n = p;
+                        oumap[nou].g = eq + 1;
+                        nou++;
+                    }
+                }
+                oumap[nou].n = NULL;
             } else if (strcmp(argv[i], "--domain") == 0)
                 domain_sid = argv[i + 1];
             else if (strcmp(argv[i], "--patterns") == 0) {
@@ -690,6 +1265,7 @@ static int real_main(int argc, char **argv)
             }
         }
         adp_set_group_alias_resolver(test_alias_resolver, (void *)domain_sid);
+        adp_set_guid_resolver(nou ? test_ou_resolve : NULL, (void *)oumap);
         ast = adp_parse_condition(argv[2], err, sizeof(err));
         if (!ast) {
             printf("ERROR: %s\n", err);
@@ -763,7 +1339,9 @@ static int real_main(int argc, char **argv)
                        n > 2 ? args[2] : "", n > 3 && strcmp(args[3], "set") == 0);
     }
     if (strcmp(argv[1], "stop") == 0)
-        return cmd_stop();
+        return cmd_stop(argc > 2 ? argv[2] : NULL);
+    if (strcmp(argv[1], "pipe") == 0)
+        return cmd_pipe(argc, argv);
     if (strcmp(argv[1], "mockserver") == 0)
         return cmd_mockserver();
 #endif
