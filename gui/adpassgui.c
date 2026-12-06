@@ -116,6 +116,26 @@ static void lv_add_column(HWND lv, const wchar_t *text, int width, int sub)
     ListView_InsertColumn(lv, sub, &c);
 }
 
+/* Stretch two columns proportionally (pct_first %) over the full client
+   width, reserving a vertical-scrollbar width only when the item count
+   actually needs one (re-run after every list rebuild). */
+static void lv_set_columns(HWND lv, int pct_first)
+{
+    RECT r;
+    int items, spacing, w, w0, sub = 0;
+
+    if (!GetClientRect(lv, &r) || r.right <= 0)
+        return;
+    items = ListView_GetItemCount(lv);
+    spacing = HIWORD(ListView_GetItemSpacing(lv, FALSE));
+    if (items > 0 && items * spacing >= r.bottom - r.top)
+        sub = GetSystemMetrics(SM_CXVSCROLL);
+    w = r.right - sub;
+    w0 = w * pct_first / 100;
+    ListView_SetColumnWidth(lv, 0, w0);
+    ListView_SetColumnWidth(lv, 1, w - w0);
+}
+
 static int dbg_enabled(void)
 {
     HKEY k;
@@ -1136,6 +1156,34 @@ static void patterns_load_values(void)
              (g_selGroup >= 0 && g_selGroup < g_ngroups) ? g_groups[g_selGroup].group : "?",
              (g_selGroup >= 0 && g_selGroup < g_ngroups) ? g_groups[g_selGroup].n : 0, g_selVal,
              (int)ListView_GetItemCount(lv));
+    lv_set_columns(lv, 30);
+}
+
+/* Live test of the regex edit against the sample password edit; called on
+   EN_CHANGE of both (the sample is test-only and never marks the model). */
+static void patterns_regex_status(HWND h)
+{
+    char rx[512], sample[512];
+    char rerr[128];
+    rex_t *r;
+
+    get_edit_utf8(h, IDC_V_REGEX, rx, sizeof(rx));
+    get_edit_utf8(h, IDC_V_SAMPLE, sample, sizeof(sample));
+    if (!rx[0]) {
+        Statusf(L"Regex empty.");
+        return;
+    }
+    r = rex_compile(rx, REX_NOCASE, rerr, sizeof(rerr));
+    if (!r) {
+        { wchar_t *w = widen(rerr); Statusf(L"Regex error: %ls", w); free(w); }
+        return;
+    }
+    if (sample[0])
+        Statusf(L"Regex OK - %ls the sample password.",
+                rex_search(r, sample, (int)strlen(sample)) ? L"MATCHES" : L"does NOT match");
+    else
+        Statusf(L"Regex OK.");
+    rex_free(r);
 }
 
 static void patterns_rebuild(void)
@@ -1188,6 +1236,7 @@ static void kg_list_rebuild(void)
     g_suppressEdit = 0;
     dbg_logf("kg_list_rebuild: %d item(s), sel=%d, count_now=%d", g_nknown, g_selKG,
              (int)ListView_GetItemCount(lv));
+    lv_set_columns(lv, 50);
 }
 
 static void service_fields_load(void)
@@ -1301,6 +1350,7 @@ static void ou_list_rebuild(void)
     if (g_selOU >= 0 && g_selOU < g_nous)
         ListView_SetItemState(lv, g_selOU, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     g_suppressEdit = 0;
+    lv_set_columns(lv, 50);
 }
 
 /* ---------------- apply ---------------- */
@@ -1796,28 +1846,13 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDC_V_REGEX:
             if (HIWORD(wp) == EN_CHANGE) {
-                char rx[512], sample[512];
-                char rerr[128];
-                rex_t *r;
-                get_edit_utf8(h, IDC_V_REGEX, rx, sizeof(rx));
-                get_edit_utf8(h, IDC_V_SAMPLE, sample, sizeof(sample));
-                if (!rx[0]) {
-                    Statusf(L"Regex empty.");
-                    break;
-                }
-                r = rex_compile(rx, REX_NOCASE, rerr, sizeof(rerr));
-                if (!r) {
-                    { wchar_t *w = widen(rerr); Statusf(L"Regex error: %ls", w); free(w); }
-                    break;
-                }
-                if (sample[0])
-                    Statusf(L"Regex OK - %s the sample password.",
-                            rex_search(r, sample, (int)strlen(sample)) ? "MATCHES" : "does NOT match");
-                else
-                    Statusf(L"Regex OK.");
-                rex_free(r);
+                patterns_regex_status(h);
                 MarkDirty();
             }
+            break;
+        case IDC_V_SAMPLE:
+            if (HIWORD(wp) == EN_CHANGE)
+                patterns_regex_status(h);
             break;
         case IDC_V_NAME:
             if (HIWORD(wp) == EN_CHANGE)

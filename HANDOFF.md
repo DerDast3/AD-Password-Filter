@@ -151,6 +151,13 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     schreibbar mappt — das Muster ist **linker-abhängig, nicht portabel**.
     Fix: Template per HeapAlloc+memcpy kopieren, Kopie patchen,
     CreateDialogIndirectParamW mit der Kopie, HeapFree danach.
+12. **Statusf mit %s + char*** (zweites Mal, gui/adpassgui.c:1814
+    "Regex OK - %s the sample password") → chinesische Zeichen; Konvention
+    bleibt: NIE %s/%hs in Wide-Formatstrings, immer widen() + %ls.
+13. **LDAP-Bind kann endlos hängen** (firewalled DC, wines wldap32):
+    ab_ldap_connect macht jetzt ldap_connect() mit 5s-Timeout VOR bind_s.
+    Und: schlägt DsGetDcName fehl (nicht domain-joined), wird gar kein
+    LDAP-Versuch mehr gestartet — sofort sauberer Fehler.
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
@@ -196,6 +203,14 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
     Counts, Apply) + `ADPASS_GUI_TAB=0..6` startet direkt auf einem Tab
     (Reihenfolge: 0 Rules, 1 Policies, 2 Patterns, 3 KnownOU, 4 KnownGroups,
     5 Service, 6 Test)
+- **AD-Browser (seit KnownOU-Session 2):** DC-Automatik per DsGetDcName
+  (läuft auf Member-Servern; bei Nicht-Domain-Maschinen sofort Fehler-Box +
+  Dialog schließt selbst, kein LDAP-Hang), **asynchrone Enumeration**:
+  Dialog öffnet sofort leer + "enumerating..."-Platzhalter, Worker-Threads
+  (Root + je Expansion) füllen per SendMessage; ldap_connect mit 5s-Timeout
+  vor bind_s; ListView-Spalten jetzt proportional (Patterns 30/70, KnownOU
+  + KnownGroups 50/50, volle Control-Breite); Pattern-Regex-Test reagiert
+  auf EN_CHANGE von Regex UND Sample-Password.
 - **AD-Browser-Mock (kein AD nötig):** `ADPASS_MOCKAD=1` (Sample-Baum
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,

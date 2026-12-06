@@ -246,7 +246,11 @@ button on both known-* tabs opens an AD tree browser (OUs + containers;
 groups with a distinct icon, only groups selectable there) and inserts the
 selected object automatically — with a unique `-1`/`-2` name suffix on
 name collisions, or by selecting the existing entry when the SID/GUID is
-already present.
+already present. The browser finds the DC via DsGetDcName and therefore
+also runs on **member servers** (not only on the DC itself); the tree is
+enumerated in the background, so the dialog opens immediately and large
+domains stay responsive. On machines that are not domain-joined it
+reports an error and closes.
 
 ## Wine test suite (no AD / no elevation needed)
 

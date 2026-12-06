@@ -1,12 +1,17 @@
 /* madeByDast ADpass - Active Directory tree browser dialog.
    Shows the AD tree (OUs + containers, optionally groups with a distinct
-   icon) via LDAP on localhost, bound as the logged-on user. The caller
-   decides which node types may be selected (OK button stays disabled
-   otherwise). On OK, the display name and either the objectGUID (OU mode)
-   or the objectSid (group mode) of the selected object are returned.
+   icon) via LDAP, bound as the logged-on user. The DC is discovered with
+   DsGetDcName (works on member servers too); a connection to localhost is
+   tried as fallback. Enumeration runs in worker threads: the dialog opens
+   immediately with an empty tree, results arrive via SendMessage and are
+   inserted on the UI thread. The caller decides which node types may be
+   selected (OK button stays disabled otherwise). On OK, the display name
+   and either the objectGUID (OU mode) or the objectSid (group mode) of
+   the selected object are returned.
    Debug mode ADPASS_MOCKAD=1 replaces the LDAP backend with a built-in
-   sample tree (no AD needed, e.g. under Wine); ADPASS_MOCKAD_PICK=<name>
-   then auto-expands and selects that node for scripted UI tests. */
+   sample tree (no AD needed, e.g. under Wine; synchronous, instant);
+   ADPASS_MOCKAD_PICK=<name> then auto-expands and selects that node for
+   scripted UI tests. */
 
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -14,6 +19,9 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <commctrl.h>
+#include <dsgetdc.h>
+#include <lmcons.h>
+#include <lmapibuf.h>
 #define LDAP_UNICODE 0
 #include <winldap.h>
 #include <winber.h>
@@ -37,6 +45,8 @@
 #define ADB_TYPE_OU 1
 #define ADB_TYPE_GROUP 2
 
+#define ADB_WM_FILL (WM_APP + 10)
+
 typedef struct {
     char dn[ADB_DN_MAX];
     char name[ADB_NAME_MAX];
@@ -49,10 +59,27 @@ typedef struct {
 typedef struct {
     int group_mode;
     int mock;
+    char host[256];
     char root_dn[ADB_DN_MAX];
     int ok;
     ab_item sel;
 } ab_ctx;
+
+typedef struct {
+    HWND hwnd;
+    HTREEITEM parent;
+    int group_mode;
+    char host[256];
+    char dn[ADB_DN_MAX];
+    int is_root;
+} ab_job;
+
+typedef struct {
+    HTREEITEM parent;
+    ab_item *items;
+    int n;
+    int err;
+} ab_batch;
 
 static const struct {
     const char *parent;
@@ -236,16 +263,46 @@ static int ab_cmp_items(const void *a, const void *b)
     return _stricmp(ia->name, ib->name);
 }
 
-static LDAP *ab_ldap_connect(void)
+/* DC of the logged-on user's domain (works on member servers too).
+   Returns 1 and the DC name, or 0 when the machine is not domain-joined
+   (no LDAP attempt is made in that case - the caller reports the error). */
+static int ab_find_dc(char *host, size_t cap)
+{
+    PDOMAIN_CONTROLLER_INFOA dci = NULL;
+    const char *p;
+
+    if (DsGetDcNameA(NULL, NULL, NULL, NULL,
+                     DS_DIRECTORY_SERVICE_REQUIRED | DS_WRITABLE_REQUIRED | DS_RETURN_DNS_NAME,
+                     &dci) == ERROR_SUCCESS && dci && dci->DomainControllerName) {
+        p = dci->DomainControllerName;
+        while (*p == '\\')
+            p++;
+        strncpy(host, p, cap - 1);
+        host[cap - 1] = '\0';
+        NetApiBufferFree(dci);
+        return 1;
+    }
+    if (dci)
+        NetApiBufferFree(dci);
+    if (cap)
+        host[0] = '\0';
+    return 0;
+}
+
+static LDAP *ab_ldap_connect(const char *host)
 {
     LDAP *ld;
     int v = 5;
+    LDAP_TIMEVAL tv = { 5, 0 };
 
-    ld = ldap_init((PCHAR)"localhost", LDAP_PORT);
+    ld = ldap_init((PCHAR)host, LDAP_PORT);
     if (!ld)
         return NULL;
     ldap_set_option(ld, LDAP_OPT_TIMELIMIT, &v);
-    if (ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
+    /* ldap_connect bounds the TCP connect - bind_s alone can hang forever
+       against an unreachable/firewalled DC */
+    if (ldap_connect(ld, &tv) != LDAP_SUCCESS ||
+        ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
         ldap_unbind_s(ld);
         return NULL;
     }
@@ -288,7 +345,8 @@ static int ab_mock_children(const char *parent_dn, ab_item **out_items)
     return n;
 }
 
-static int ab_ldap_children(const char *dn, int group_mode, ab_item **out_items)
+/* onelevel LDAP enumeration; returns the item count or -1 on connect failure */
+static int ab_ldap_children(const char *host, const char *dn, int group_mode, ab_item **out_items)
 {
     LDAP *ld;
     LDAPMessage *msg = NULL, *entry;
@@ -302,12 +360,9 @@ static int ab_ldap_children(const char *dn, int group_mode, ab_item **out_items)
                  ? "(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=group))"
                  : "(|(objectClass=organizationalUnit)(objectClass=container))";
 
-    ld = ab_ldap_connect();
-    if (!ld) {
-        MessageBoxW(GetActiveWindow(), L"Cannot connect to Active Directory on localhost.",
-                    L"Browse Active Directory", MB_ICONERROR);
+    ld = ab_ldap_connect(host);
+    if (!ld)
         return -1;
-    }
     attrs[0] = (PCHAR)"name";
     attrs[1] = (PCHAR)"objectClass";
     attrs[2] = (PCHAR)"objectGUID";
@@ -368,23 +423,167 @@ static void ab_insert_items(HWND tree, HTREEITEM parent, ab_item *items, int n)
     }
 }
 
-static void ab_fill_children(HWND tree, HTREEITEM parent, ab_ctx *ctx, const char *dn)
+static void ab_insert_placeholder(HWND tree, HTREEITEM parent)
 {
-    ab_item *items = NULL;
-    int n;
+    TVINSERTSTRUCTW tis;
+
+    memset(&tis, 0, sizeof(tis));
+    tis.hParent = parent;
+    tis.hInsertAfter = TVI_LAST;
+    tis.item.mask = TVIF_TEXT;
+    tis.item.pszText = (LPWSTR)L"enumerating...";
+    TreeView_InsertItem(tree, &tis);
+}
+
+static void ab_delete_placeholders(HWND tree, HTREEITEM parent)
+{
+    HTREEITEM child = TreeView_GetChild(tree, parent), next;
+
+    while (child) {
+        TVITEMW tvi;
+        next = TreeView_GetNextSibling(tree, child);
+        memset(&tvi, 0, sizeof(tvi));
+        tvi.hItem = child;
+        tvi.mask = TVIF_PARAM;
+        if (TreeView_GetItem(tree, &tvi) && !tvi.lParam)
+            TreeView_DeleteItem(tree, child);
+        child = next;
+    }
+}
+
+static void ab_clear_placeholder_flag(HWND tree, HTREEITEM parent)
+{
+    TVITEMW tvi;
+
+    memset(&tvi, 0, sizeof(tvi));
+    tvi.hItem = parent;
+    tvi.mask = TVIF_CHILDREN;
+    tvi.cChildren = 0;
+    TreeView_SetItem(tree, &tvi);
+}
+
+/* UI-thread worker for a finished enumeration batch (ownership transfer). */
+static void ab_handle_batch(HWND h, ab_batch *b)
+{
+    HWND tree = GetDlgItem(h, IDC_AB_TREE);
+
+    if (b->err) {
+        ab_delete_placeholders(tree, b->parent);
+        MessageBoxW(h, L"Cannot connect to Active Directory.\n"
+                       "Run this on a domain-joined machine and check your credentials.",
+                    L"Browse Active Directory", MB_ICONERROR);
+        ab_dbg("[adbrowse] async fill failed (err=%d, parent=%p)", b->err, (void *)b->parent);
+        if (!b->parent)
+            DestroyWindow(h);
+    } else {
+        ab_delete_placeholders(tree, b->parent);
+        ab_insert_items(tree, b->parent, b->items, b->n);
+        if (b->n == 0 && b->parent)
+            ab_clear_placeholder_flag(tree, b->parent);
+        ab_dbg("[adbrowse] async fill '%s' -> %d item(s)", b->parent ? "(node)" : "(root)", b->n);
+    }
+    if (b->items)
+        free(b->items);
+    free(b);
+}
+
+static DWORD WINAPI ab_worker(LPVOID arg)
+{
+    ab_job *j = (ab_job *)arg;
+    ab_batch *b = (ab_batch *)malloc(sizeof(ab_batch));
+    LRESULT took;
+
+    if (!b) {
+        free(j);
+        return 0;
+    }
+    memset(b, 0, sizeof(ab_batch));
+    b->parent = j->parent;
+    b->err = 1;
+    if (j->is_root) {
+        char nc[ADB_DN_MAX];
+        LDAP *ld = NULL;
+        LDAPMessage *msg = NULL, *entry;
+        PCHAR attrs[2];
+        PCHAR *vals;
+        int ok = 0;
+
+        if (j->host[0])
+            ld = ab_ldap_connect(j->host);
+        if (ld) {
+            attrs[0] = (PCHAR)"defaultNamingContext";
+            attrs[1] = NULL;
+            if (ldap_search_s(ld, (PCHAR)"", LDAP_SCOPE_BASE, (PCHAR)"(objectClass=*)", attrs, 0, &msg) == LDAP_SUCCESS) {
+                entry = ldap_first_entry(ld, msg);
+                if (entry) {
+                    vals = ldap_get_values(ld, entry, (PCHAR)"defaultNamingContext");
+                    if (vals && ldap_count_values(vals) > 0) {
+                        strncpy(nc, vals[0], sizeof(nc) - 1);
+                        nc[sizeof(nc) - 1] = '\0';
+                        ok = 1;
+                    }
+                    if (vals)
+                        ldap_value_free(vals);
+                }
+            }
+            ldap_msgfree(msg);
+            ldap_unbind_s(ld);
+        }
+        if (ok) {
+            b->err = 0;
+            b->n = ab_ldap_children(j->host, nc, j->group_mode, &b->items);
+            if (b->n < 0) {
+                b->err = 1;
+                b->items = NULL;
+                b->n = 0;
+            }
+        }
+    } else {
+        b->n = ab_ldap_children(j->host, j->dn, j->group_mode, &b->items);
+        if (b->n < 0) {
+            b->err = 1;
+            b->items = NULL;
+            b->n = 0;
+        } else {
+            b->err = 0;
+        }
+    }
+    took = SendMessageW(j->hwnd, ADB_WM_FILL, 0, (LPARAM)b);
+    if (!took) {
+        if (b->items)
+            free(b->items);
+        free(b);
+    }
+    free(j);
+    return 0;
+}
+
+static void ab_start_fill(HWND h, HWND tree, ab_ctx *ctx, HTREEITEM parent, const char *dn, int is_root)
+{
+    ab_job *j;
 
     if (ctx->mock) {
-        n = ab_mock_children(dn, &items);
-        if (n < 0)
-            return;
-    } else {
-        n = ab_ldap_children(dn, ctx->group_mode, &items);
-        if (n < 0)
-            return;
+        ab_item *items = NULL;
+        int n = ab_mock_children(is_root ? NULL : dn, &items);
+        ab_insert_items(tree, parent, items, n);
+        free(items);
+        ab_dbg("[adbrowse] mock fill '%s' -> %d item(s)", is_root ? "(root)" : dn, n);
+        return;
     }
-    ab_insert_items(tree, parent, items, n);
-    ab_dbg("[adbrowse] fill '%s' -> %d item(s) (%s)", dn, n, ctx->mock ? "mock" : "ldap");
-    free(items);
+    ab_insert_placeholder(tree, parent);
+    j = (ab_job *)malloc(sizeof(ab_job));
+    if (!j)
+        return;
+    memset(j, 0, sizeof(ab_job));
+    j->hwnd = h;
+    j->parent = parent;
+    j->group_mode = ctx->group_mode;
+    memcpy(j->host, ctx->host, sizeof(j->host));
+    if (dn)
+        memcpy(j->dn, dn, strlen(dn) < sizeof(j->dn) ? strlen(dn) + 1 : sizeof(j->dn));
+    j->is_root = is_root;
+    if (!CreateThread(NULL, 0, ab_worker, j, 0, NULL))
+        free(j);
 }
 
 static ab_item *ab_sel_item(HWND tree)
@@ -435,8 +634,7 @@ static HTREEITEM ab_find_item(HWND tree, HTREEITEM parent, ab_ctx *ctx, const ch
                 return child;
             if (it->type != ADB_TYPE_GROUP && !it->expanded) {
                 it->expanded = 1;
-                ab_fill_children(tree, child, ctx, it->dn);
-                TreeView_Expand(tree, child, TVE_EXPAND);
+                ab_start_fill(NULL, tree, ctx, child, it->dn, 0);
             }
             if (it->type != ADB_TYPE_GROUP) {
                 HTREEITEM found = ab_find_item(tree, child, ctx, name);
@@ -473,7 +671,7 @@ static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (ic)
             ImageList_AddIcon(iml, ic);
         TreeView_SetImageList(tree, iml, TVSIL_NORMAL);
-        ab_fill_children(tree, NULL, ctx, ctx->root_dn);
+        ab_start_fill(h, tree, ctx, NULL, NULL, 1);
         if (ctx->mock) {
             char pick[64];
             if (GetEnvironmentVariableA("ADPASS_MOCKAD_PICK", pick, sizeof(pick)) > 0 && pick[0]) {
@@ -489,6 +687,9 @@ static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         return TRUE;
     }
+    case ADB_WM_FILL:
+        ab_handle_batch(h, (ab_batch *)lp);
+        return 1;
     case WM_NOTIFY: {
         NMHDR *nm = (NMHDR *)lp;
         if (nm->idFrom == IDC_AB_TREE) {
@@ -497,7 +698,7 @@ static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 ab_item *it = (ab_item *)ntv->itemNew.lParam;
                 if (it && it->type != ADB_TYPE_GROUP && !it->expanded) {
                     it->expanded = 1;
-                    ab_fill_children(nm->hwndFrom, ntv->itemNew.hItem, ctx, it->dn);
+                    ab_start_fill(h, nm->hwndFrom, ctx, ntv->itemNew.hItem, it->dn, 0);
                 }
                 SetWindowLongPtrW(h, DWLP_MSGRESULT, 0);
                 return TRUE;
@@ -561,40 +762,24 @@ int adbrowse_pick(HWND parent, HINSTANCE hInst, int mode,
     ctx.mock = ab_mock_enabled();
 
     if (ctx.mock) {
+        strcpy(ctx.host, "mock");
         strcpy(ctx.root_dn, ab_mock_table[0].dn);
         ab_dbg("[adbrowse] opening in MOCK mode (mode=%s root=%s)",
                ctx.group_mode ? "group" : "ou", ctx.root_dn);
     } else {
-        LDAP *ld;
-        LDAPMessage *msg = NULL, *entry;
-        PCHAR attrs[2];
-        PCHAR *vals;
-
-        ld = ab_ldap_connect();
-        if (!ld) {
-            MessageBoxW(parent, L"Cannot connect to Active Directory on localhost.\n"
-                               "Run the GUI on a domain controller or check the LDAP service.",
-                        L"Browse Active Directory", MB_ICONERROR);
-            return 0;
-        }
-        attrs[0] = (PCHAR)"defaultNamingContext";
-        attrs[1] = NULL;
-        if (ldap_search_s(ld, (PCHAR)"", LDAP_SCOPE_BASE, (PCHAR)"(objectClass=*)", attrs, 0, &msg) == LDAP_SUCCESS) {
-            entry = ldap_first_entry(ld, msg);
-            if (entry) {
-                vals = ldap_get_values(ld, entry, (PCHAR)"defaultNamingContext");
-                if (vals && ldap_count_values(vals) > 0)
-                    strncpy(ctx.root_dn, vals[0], ADB_DN_MAX - 1);
-                if (vals)
-                    ldap_value_free(vals);
+        if (ctx.mock) {
+            strcpy(ctx.host, "mock");
+            strcpy(ctx.root_dn, ab_mock_table[0].dn);
+            ab_dbg("[adbrowse] opening in MOCK mode (mode=%s root=%s)",
+                   ctx.group_mode ? "group" : "ou", ctx.root_dn);
+        } else {
+            if (ab_find_dc(ctx.host, sizeof(ctx.host)))
+                ab_dbg("[adbrowse] opening (mode=%s host=%s)", ctx.group_mode ? "group" : "ou", ctx.host);
+            else {
+                ctx.host[0] = '\0';
+                ab_dbg("[adbrowse] opening (mode=%s) - not domain-joined, no DC found",
+                       ctx.group_mode ? "group" : "ou");
             }
-        }
-        ldap_msgfree(msg);
-        ldap_unbind_s(ld);
-        if (!ctx.root_dn[0]) {
-            MessageBoxW(parent, L"Cannot read the default naming context from Active Directory.",
-                        L"Browse Active Directory", MB_ICONERROR);
-            return 0;
         }
     }
 

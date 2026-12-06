@@ -36,7 +36,7 @@ build/gui.res: gui/gui.rc gui/app.manifest gui/resource.h common/version.h | bui
 	$(WINDRES) -I gui -I common -I /usr/x86_64-w64-mingw32/include gui/gui.rc -O coff -o build/gui.res
 
 build/ADpassGui.exe: gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res | build
-	$(CC) $(WINCFLAGS) -mwindows -o $@ gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res -static -lcomctl32 -ladvapi32 -lkernel32 -lgdi32 -luser32 -lwldap32
+	$(CC) $(WINCFLAGS) -mwindows -o $@ gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res -static -lcomctl32 -ladvapi32 -lkernel32 -lgdi32 -luser32 -lwldap32 -lnetapi32
 
 host-selftest: test/harness.c pwsvc/rules.c $(COMMON) common/sids_host.c | build
 	$(HOSTCC) $(CFLAGS) -I common -o build/harness_host test/harness.c common/sids_host.c pwsvc/rules.c $(COMMON)

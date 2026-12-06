@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 if not exist build mkdir build
-if not exist build\asm mkdir build\asm
+if not exist build\code mkdir build\code
 
 where cl >nul 2>nul
 if not errorlevel 1 goto :havecl
@@ -31,7 +31,7 @@ echo this script from there.
 exit /b 1
 
 :havecl
-set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAscbuild\asm\"
+set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAsc /Fa"build\\code\\" "
 set "COMMON=common\proto.c common\rex.c common\util.c"
 
 echo [1/6] resources (mc + rc)
@@ -58,7 +58,7 @@ cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rul
 if errorlevel 1 exit /b 1
 
 echo [5/6] build\ADpassGui.exe
-cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS /MAP:"build\ADpassGui.map" comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib
+cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS /MAP:"build\ADpassGui.map" comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib netapi32.lib
 if errorlevel 1 exit /b 1
 
 echo [6/6] selftest
