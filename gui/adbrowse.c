@@ -377,7 +377,7 @@ static int ab_ldap_children_locked(const char *host, const char *dn, int group_m
 {
     LDAP *ld;
     LDAPMessage *msg = NULL, *entry;
-    PCHAR attrs[4];
+    PCHAR attrs[5];
     const char *filter;
     ab_item *items = NULL;
     int n = 0, cap = 0;
@@ -390,10 +390,13 @@ static int ab_ldap_children_locked(const char *host, const char *dn, int group_m
     ld = ab_ldap_connect(host);
     if (!ld)
         return -1;
+    /* NULL-terminated attribute list - objectSid on OUs is simply not
+       returned, keeping the array identical for both modes */
     attrs[0] = (PCHAR)"name";
     attrs[1] = (PCHAR)"objectClass";
     attrs[2] = (PCHAR)"objectGUID";
-    attrs[3] = group_mode ? (PCHAR)"objectSid" : NULL;
+    attrs[3] = (PCHAR)"objectSid";
+    attrs[4] = NULL;
 
     if (ldap_search_s(ld, (PCHAR)dn, LDAP_SCOPE_ONELEVEL, (PCHAR)filter, attrs, 0, &msg) == LDAP_SUCCESS) {
         for (entry = ldap_first_entry(ld, msg); entry; entry = ldap_next_entry(ld, entry)) {
