@@ -671,3 +671,14 @@ int adp_rule_evaluate(const adp_rule *rule, adp_eval_ctx *ctx)
         return 0;
     return result;
 }
+
+int adp_rule_account_match(const adp_rule *rule, adp_eval_ctx *ctx)
+{
+    int result = 0;
+
+    if (!rule)
+        return 0;
+    if (eval_node(rule->cond, ctx, 1, &result) != 0)
+        return 0;
+    return result;
+}

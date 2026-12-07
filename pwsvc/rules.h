@@ -71,5 +71,6 @@ void adp_rules_free(adp_rule *rules);
 int adp_rules_add(adp_rule **rules, const char *id, uint32_t weight, adp_node *cond);
 const adp_rule *adp_rule_select(const adp_rule *rules, adp_eval_ctx *ctx);
 int adp_rule_evaluate(const adp_rule *rule, adp_eval_ctx *ctx);
+int adp_rule_account_match(const adp_rule *rule, adp_eval_ctx *ctx);
 
 #endif

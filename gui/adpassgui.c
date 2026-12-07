@@ -806,6 +806,7 @@ static void kg_list_rebuild(void);
 static void ou_list_rebuild(void);
 static void select_first_entries(void);
 static void clamp_selections(void);
+static void help_fill(HWND edit);
 static void service_fields_load(void);
 static void rules_load_ui(int idx);
 
@@ -1529,7 +1530,14 @@ static void clamp_selections(void)
 static void switch_tab(int n)
 {
     int i;
+    static int help_filled = 0;
 
+    /* the Help tab renders ~1300 rich-edit inserts - fill lazily on first
+       view so startup and the queued tab postinits stay fast */
+    if (n == 7 && !help_filled) {
+        help_filled = 1;
+        help_fill(Dlg(7, IDC_HELP_EDIT));
+    }
     for (i = 0; i < NTAB; i++)
         ShowWindow(g_tabWnd[i], i == n ? SW_SHOW : SW_HIDE);
     TabCtrl_SetCurSel(g_tab, n);
@@ -2007,6 +2015,7 @@ static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
    Consolas, everything else regular. */
 static void help_fill(HWND edit)
 {
+    dbg_logf("help fill begin");
     const char *s = g_doku_md;
     DWORD sel_start = 0;
     int in_code = 0;
@@ -2074,6 +2083,7 @@ static void help_fill(HWND edit)
             break;
     }
     SendMessageW(edit, EM_SETREADONLY, TRUE, 0);
+    dbg_logf("help fill end");
 }
 
 static INT_PTR CALLBACK help_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -2083,9 +2093,7 @@ static INT_PTR CALLBACK help_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case DSZ_WM_POSTINIT: {
         HWND edit = GetDlgItem(h, IDC_HELP_EDIT);
-        HFONT f = (HFONT)SendMessageW(h, WM_GETFONT, 0, 0);
-        SendMessageW(edit, WM_SETFONT, (WPARAM)f, TRUE);
-        help_fill(edit);
+        dbg_logf("help postinit: edit=%p", (void *)edit);
         return TRUE;
     }
     }
@@ -2669,7 +2677,8 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             { wchar_t *w = widen(acc); Statusf(L"Loaded '%ls' from the AD - %d group(s). Press Evaluate.", w, ngroups); free(w); }
             break;
         }
-        case IDC_T_EVAL: {
+        case IDC_T_EVAL:
+            {
             char cond[4096], pwd[512], groups[1024], dn[512], acc[64], full[128], domain[128];
             char perr[128], out[2048];
             adp_node *ast;
@@ -2687,21 +2696,6 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             get_edit_utf8(h, IDC_T_FULL, full, sizeof(full));
             get_edit_utf8(h, IDC_T_DOMAIN, domain, sizeof(domain));
 
-            ast = adp_parse_condition(cond, perr, sizeof(perr));
-            if (!ast) {
-                snprintf(out, sizeof(out), "PARSE ERROR: %s", perr);
-                SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)L"");
-                {
-                    uint16_t *w = NULL;
-                    size_t n = 0;
-                    if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
-                        SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)w);
-                        free(w);
-                    }
-                }
-                Statusf(L"Condition parse error - see result field.");
-                break;
-            }
             if (groups[0]) {
                 char buf[1024], *p;
                 snprintf(buf, sizeof(buf), "%s", groups);
@@ -2726,22 +2720,91 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             ctx.notlike = gui_notlike_cb;
             ctx.user = NULL;
 
-            if (adp_rules_add(&rules, "TEST", 0, ast) != 0) {
-                snprintf(out, sizeof(out), "internal error");
-                adp_node_free(ast);
-            } else {
-                sel = adp_rule_select(rules, &ctx);
-                result = sel ? adp_rule_evaluate(sel, &ctx) : -1;
-                if (result == 1)
-                    snprintf(out, sizeof(out), "TRUE - password is good enough for this condition.");
-                else if (result == 0)
-                    snprintf(out, sizeof(out), "FALSE - not good enough. Failed predicate: %s", ctx.reason);
-                else
-                    snprintf(out, sizeof(out), "NO MATCH - the account part of the condition does not match the sample data.\r\n"
-                                               "(IsLocatedIn/IsLocatedBelow resolve via KnownOUs + LDAP - without a reachable AD they evaluate FALSE.)");
-                adp_rules_free(rules);
+            if (!cond[0]) {
+                /* empty condition: test ALL rules exactly like the service -
+                   policy terms compiled in, account match per rule, max
+                   weight wins (lower subkey number on ties) */
+                adp_rule *r;
+                char fullcond[4608], detail[6144], line[256], tie[256];
+                size_t dlen = 0;
+                int i, neval = 0, nmatch = 0, nskip = 0;
+
+                detail[0] = '\0';
+                tie[0] = '\0';
+                for (i = 0; i < g_nrules; i++) {
+                    snprintf(fullcond, sizeof(fullcond), "%s", g_rules[i].condition);
+                    gui_append_policy_terms(i, fullcond, sizeof(fullcond));
+                    ast = adp_parse_condition(fullcond, perr, sizeof(perr));
+                    if (!ast) {
+                        _snprintf(line, sizeof(line), "  rule %s: SKIPPED - %s\r\n", g_rules[i].id, perr);
+                        line[sizeof(line) - 1] = '\0';
+                    } else if (adp_rules_add(&rules, g_rules[i].id, g_rules[i].weight, ast) != 0) {
+                        adp_node_free(ast);
+                        continue;
+                    } else {
+                        _snprintf(line, sizeof(line), "  rule %s (weight %u): %s\r\n",
+                                  g_rules[i].id, (unsigned)g_rules[i].weight,
+                                  adp_rule_account_match(rules, &ctx) ? "account match" : "no account match");
+                        line[sizeof(line) - 1] = '\0';
+                        neval++;
+                    }
+                    dlen += strlen(line);
+                    if (dlen < sizeof(detail) - 1)
+                        strncat(detail, line, sizeof(detail) - dlen - 1);
+                    else
+                        dlen = sizeof(detail) - 1;
+                }
+                if (g_nrules == 0) {
+                    snprintf(out, sizeof(out), "No rules defined - the service would ACCEPT (fail-open).");
+                } else {
+                    sel = adp_rule_select(rules, &ctx);
+                    for (r = rules; r; r = r->next)
+                        if (adp_rule_account_match(r, &ctx))
+                            nmatch++;
+                    if (sel) {
+                        result = adp_rule_evaluate(sel, &ctx);
+                        if (strstr(ctx.reason, "equal weight") != NULL)
+                            _snprintf(tie, sizeof(tie), "NOTE: %s\r\n", ctx.reason), tie[sizeof(tie) - 1] = '\0';
+                        _snprintf(out, sizeof(out),
+                                  "Tested %d rule(s): %d account match(es), %d skipped.\r\n%s\r\n"
+                                  "Winner: rule %s (weight %u)\r\nVerdict: %s\r\n%s%s",
+                                  neval, nmatch, nskip, detail,
+                                  sel->id, (unsigned)sel->weight,
+                                  result == 1 ? "TRUE" : "FALSE",
+                                  result == 0 ? "Failed predicate: " : "",
+                                  result == 0 ? ctx.reason : "");
+                        {
+                            char tail[128];
+                            snprintf(tail, sizeof(tail), "\r\nThe service would %s this password.\r\n",
+                                     result == 1 ? "ACCEPT" : "REJECT");
+                            strncat(out, tail, sizeof(out) - strlen(out) - 1);
+                        }
+                        if (tie[0])
+                            strncat(out, tie, sizeof(out) - strlen(out) - 1);
+                    } else {
+                        _snprintf(out, sizeof(out),
+                                  "Tested %d rule(s): %d account match(es), %d skipped.\r\n%s\r\n"
+                                  "No rule matches this account - the service would ACCEPT (fail-open).",
+                                  neval, nmatch, nskip, detail);
+                    }
+                    adp_rules_free(rules);
+                }
+                dbg_logf("test all-rules result:\r\n%s", out);
+                gui_test_free_dns();
+                {
+                    uint16_t *w = NULL;
+                    size_t n = 0;
+                    if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
+                        SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)w);
+                        free(w);
+                    }
+                }
+                while (nsids > 0)
+                    adp_sid_free(&sids[--nsids]);
+                break;
             }
-            gui_test_free_dns();
+
+            ast = adp_parse_condition(cond, perr, sizeof(perr));
             {
                 uint16_t *w = NULL;
                 size_t n = 0;
@@ -2790,6 +2853,15 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         g_tabWnd[5] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_SERVICE), h, service_proc, 0);
         g_tabWnd[6] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_TEST), h, test_proc, 0);
         g_tabWnd[7] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_HELP), h, help_proc, 0);
+        {
+            /* scripted test hook: run the Test tab's Evaluate with an empty
+               condition (= all rules) after startup */
+            char autoeval[8];
+            if (GetEnvironmentVariableA("ADPASS_GUI_AUTOEVAL", autoeval, sizeof(autoeval)) > 0 && autoeval[0] != '0') {
+                dbg_logf("autoeval: sending to test tab");
+                SendMessageW(g_tabWnd[6], WM_COMMAND, MAKEWPARAM(IDC_T_EVAL, 0), 0);
+            }
+        }
 
         GetClientRect(g_tab, &r);
         TabCtrl_AdjustRect(g_tab, FALSE, &r);

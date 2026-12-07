@@ -243,6 +243,13 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
   OK enable/disable, OK ignored)
+- **Test-Tab leerer Condition = ALLE Regeln:** Account-Match je Regel
+  (neues adp_rule_account_match in rules.c/h), Policy-Terme kompiliert,
+  Max-Weight-Gewinner + Tie-Hinweis, SKIPPED-Regeln wie der Dienst,
+  detaillierter Output im Result-Feld (Winner/Verdict/Failed-Predicate/
+  ACCEPT-REJECT). Wine-Verifikation via ADPASS_GUI_AUTOEVAL=1 (Test-Tab:
+  Evaluate per SendMessage-Hook; PostMessage wurde von
+  IsDialogMessageW verschluckt) + dbg "test all-rules result".
 - **AD-Browser Auto-Pick akzeptiert synchron:** statt WM_COMMAND zu posten
   (das hintern den queued Tab-Postinits - help_fill 1300 Inserts, unter
   Wine >16s - erst spaet ankaeme) ruft der Auto-Pick jetzt direkt

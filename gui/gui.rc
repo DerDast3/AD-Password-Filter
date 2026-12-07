@@ -177,7 +177,7 @@ IDD_TEST DIALOGEX 0, 0, 440, 286
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 FONT 11, "Arial"
 BEGIN
-    LTEXT      "Condition (defaults: account/fullname/password predicates - edit freely)", -1, 4, 6, 300, 8
+    LTEXT      "Condition (empty = test ALL rules with their policies)", -1, 4, 6, 300, 8
     EDITTEXT   IDC_T_COND, 4, 16, 300, 80, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON "Copy from selected rule", IDC_T_COPY, 310, 16, 124, 12, WS_TABSTOP
     LTEXT      "Password", -1, 4, 102, 60, 8

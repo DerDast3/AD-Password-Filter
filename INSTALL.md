@@ -262,7 +262,10 @@ domain (the DC is discovered via DsGetDcName, so this also works on member
 servers). `IsMemberOf` then evaluates against the real memberships and
 `IsLocatedIn/IsLocatedBelow` resolve their GUIDs via LDAP. Without a
 reachable AD those predicates evaluate FALSE and the dry evaluator still
-works.
+works. **Leave the condition empty and Evaluate tests ALL rules exactly
+like the service**: policy terms compiled in, account match per rule,
+max-weight winner (lower subkey number wins ties), skipped rules reported
+- with a detailed result (winner, verdict, failed predicate, ACCEPT/REJECT).
 
 ## Wine test suite (no AD / no elevation needed)
 
