@@ -17,6 +17,7 @@
 #include "resource.h"
 #include "dialogscale.h"
 #include "adbrowse.h"
+#include "../pwsvc/adquery.h"
 #include "../common/util.h"
 #include "../common/sids.h"
 #include "../common/rex.h"
@@ -634,9 +635,48 @@ static int gui_alias_resolver(void *user, const char *alias, adp_sid *out)
     return -1;
 }
 
-static int gui_notlike_cb(void *user, const char *group, const char *pwd, const char **matched)
+/* GUID -> DN resolution for the Test tab's IsLocated* predicates; uses the
+   same LDAP path as the service (host set by "Load from AD", else the DC
+   discovery). Returns -1 without AD - IsLocated* evaluates FALSE then.
+   The allocated DNs are collected and freed by the Evaluate handler. */
+static char *g_test_dns[32];
+static int g_test_dn_count = 0;
+static int g_test_host_set = 0;
+
+static void gui_test_set_host(void)
 {
-    int i, k;
+    char host[256];
+
+    if (g_test_host_set)
+        return;
+    if (adbrowse_find_dc(host, sizeof(host)))
+        adq_set_ldap_host(host);
+    g_test_host_set = 1;
+}
+
+static int gui_test_resolve_guid(void *user, const char *guid, const char **dn)
+{
+    char *d = NULL;
+    (void)user;
+    if (adq_dn_from_guid(guid, &d) != 0 || !d)
+        return -1;
+    if (g_test_dn_count >= 32) {
+        free(d);
+        return -1;
+    }
+    g_test_dns[g_test_dn_count++] = d;
+    *dn = d;
+    return 0;
+}
+
+static void gui_test_free_dns(void)
+{
+    while (g_test_dn_count > 0)
+        free(g_test_dns[--g_test_dn_count]);
+}
+
+static int gui_notlike_cb(void *user, const char *group, const char *pwd, const char **matched)
+{    int i, k;
     (void)user;
     for (i = 0; i < g_ngroups; i++) {
         if (!adp_ci_eq(g_groups[i].group, group))
@@ -2346,6 +2386,69 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
             break;
         }
+        case IDC_T_LOADAD: {
+            char acc[64], host[256], *dn = NULL, *display = NULL;
+            wchar_t wacc[64];
+            adp_sid *sid = NULL;
+            adp_sid *groups = NULL;
+            int ngroups = 0, i;
+
+            get_edit_utf8(h, IDC_T_ACC, acc, sizeof(acc));
+            if (!acc[0]) {
+                Statusf(L"Enter an account name (sAMAccountName) first.");
+                break;
+            }
+            if (!adbrowse_find_dc(host, sizeof(host))) {
+                Statusf(L"Not domain-joined - no DC found (Load from AD needs a domain machine).");
+                break;
+            }
+            adq_set_ldap_host(host);
+            g_test_host_set = 1;
+            {
+                int n = 0;
+                for (n = 0; acc[n] && n < 63; n++)
+                    wacc[n] = (wchar_t)(unsigned char)acc[n];
+                wacc[n] = 0;
+            }
+            if (adq_lookup_account(wacc, &sid) != 0 || !sid) {
+                Statusf(L"Account lookup failed for '%s' (LSA).", acc);
+                break;
+            }
+            if (adq_read_account(sid, &dn, &groups, &ngroups, &display) != 0) {
+                adp_sid_free(sid);
+                Statusf(L"AD read failed for '%s' (LDAP: %s).", acc, host);
+                break;
+            }
+            adp_sid_free(sid);
+            if (dn) {
+                set_edit_utf8(h, IDC_T_DN, dn);
+                free(dn);
+            }
+            if (display) {
+                set_edit_utf8(h, IDC_T_FULL, display);
+                free(display);
+            }
+            {
+                char gid[128], list[1024];
+                LPSTR s = NULL;
+                list[0] = '\0';
+                for (i = 0; i < ngroups && i < 32; i++) {
+                    if (!ConvertSidToStringSidA((PSID)groups[i].bytes, &s))
+                        continue;
+                    snprintf(gid, sizeof(gid), "%s", s);
+                    LocalFree(s);
+                    if (list[0])
+                        strncat(list, ", ", sizeof(list) - strlen(list) - 1);
+                    strncat(list, gid, sizeof(list) - strlen(list) - 1);
+                    adp_sid_free(&groups[i]);
+                }
+                adp_sid_array_free(groups, ngroups);
+                set_edit_utf8(h, IDC_T_GROUPS, list);
+            }
+            dbg_logf("test tab: loaded '%s' from %s (%d group(s))", acc, host, ngroups);
+            { wchar_t *w = widen(acc); Statusf(L"Loaded '%ls' from the AD - %d group(s). Press Evaluate.", w, ngroups); free(w); }
+            break;
+        }
         case IDC_T_EVAL: {
             char cond[4096], pwd[512], groups[1024], dn[512], acc[64], full[128], domain[128];
             char perr[128], out[2048];
@@ -2397,7 +2500,9 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             ctx.account = acc;
             ctx.fullname = full;
             ctx.password = pwd;
-            ctx.resolve_guid = NULL;
+            gui_test_set_host();
+            gui_test_free_dns();
+            ctx.resolve_guid = gui_test_resolve_guid;
             ctx.notlike = gui_notlike_cb;
             ctx.user = NULL;
 
@@ -2413,10 +2518,10 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     snprintf(out, sizeof(out), "FALSE - not good enough. Failed predicate: %s", ctx.reason);
                 else
                     snprintf(out, sizeof(out), "NO MATCH - the account part of the condition does not match the sample data.\r\n"
-                                               "(OU names resolve via KnownOUs, but GUID-to-DN lookup needs the AD - "
-                                               "IsLocatedIn/IsLocatedBelow evaluate FALSE here.)");
+                                               "(IsLocatedIn/IsLocatedBelow resolve via KnownOUs + LDAP - without a reachable AD they evaluate FALSE.)");
                 adp_rules_free(rules);
             }
+            gui_test_free_dns();
             {
                 uint16_t *w = NULL;
                 size_t n = 0;

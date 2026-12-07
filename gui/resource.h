@@ -88,5 +88,6 @@
 #define IDC_T_DOMAIN    2508
 #define IDC_T_EVAL      2509
 #define IDC_T_OUT       2510
+#define IDC_T_LOADAD    2511
 
 #endif

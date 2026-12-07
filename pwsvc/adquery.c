@@ -70,16 +70,28 @@ int adq_lookup_account(const wchar_t *account, adp_sid **out_sid)
     return rc;
 }
 
+static char g_ldap_host[256] = "localhost";
+
+void adq_set_ldap_host(const char *host)
+{
+    if (host && *host) {
+        strncpy(g_ldap_host, host, sizeof(g_ldap_host) - 1);
+        g_ldap_host[sizeof(g_ldap_host) - 1] = '\0';
+    }
+}
+
 static LDAP *adq_ldap_connect(void)
 {
     LDAP *ld;
-    int v = 5;
+    LDAP_TIMEVAL tv = { 5, 0 };
 
-    ld = ldap_init((PCHAR)"localhost", LDAP_PORT);
+    ld = ldap_init((PCHAR)g_ldap_host, LDAP_PORT);
     if (!ld)
         return NULL;
-    ldap_set_option(ld, LDAP_OPT_TIMELIMIT, &v);
-    if (ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
+    /* ldap_connect bounds the TCP connect - bind_s alone can hang forever
+       against an unreachable/firewalled DC (see HANDOFF #13) */
+    if (ldap_connect(ld, &tv) != LDAP_SUCCESS ||
+        ldap_bind_s(ld, NULL, NULL, LDAP_AUTH_NEGOTIATE) != LDAP_SUCCESS) {
         ldap_unbind_s(ld);
         return NULL;
     }
@@ -119,14 +131,16 @@ int adq_domain_sid(adp_sid *out)
     return rc;
 }
 
-int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, int *out_ngroups)
+int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, int *out_ngroups,
+                     char **out_display)
 {
     LDAP *ld;
     LDAPMessage *msg = NULL, *entry;
     char sidstr[128], base[160];
-    PCHAR attrs[3];
+    PCHAR attrs[4];
     LPSTR sidstr_out = NULL;
     PCHAR *dnvals;
+    PCHAR *dispvals;
     struct berval **gvals;
     adp_sid *groups = NULL;
     int ngroups = 0;
@@ -137,6 +151,8 @@ int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, in
     *out_dn = NULL;
     *out_groups = NULL;
     *out_ngroups = 0;
+    if (out_display)
+        *out_display = NULL;
 
     if (!ConvertSidToStringSidA((PSID)sid->bytes, &sidstr_out))
         return -1;
@@ -150,7 +166,8 @@ int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, in
 
     attrs[0] = (PCHAR)"distinguishedName";
     attrs[1] = (PCHAR)"tokenGroups";
-    attrs[2] = NULL;
+    attrs[2] = out_display ? (PCHAR)"displayName" : NULL;
+    attrs[3] = NULL;
 
     if (ldap_search_s(ld, base, LDAP_SCOPE_BASE, (PCHAR)"(objectClass=*)", attrs, 0, &msg) != LDAP_SUCCESS)
         goto out;
@@ -164,6 +181,14 @@ int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, in
     }
     if (dnvals)
         ldap_value_free(dnvals);
+
+    if (out_display) {
+        dispvals = ldap_get_values(ld, entry, (PCHAR)"displayName");
+        if (dispvals && ldap_count_values(dispvals) > 0)
+            *out_display = strdup(dispvals[0]);
+        if (dispvals)
+            ldap_value_free(dispvals);
+    }
 
     gvals = ldap_get_values_len(ld, entry, (PCHAR)"tokenGroups");
     if (gvals) {
@@ -192,6 +217,10 @@ out:
         adp_sid_array_free(*out_groups, *out_ngroups);
         *out_groups = NULL;
         *out_ngroups = 0;
+        if (out_display) {
+            free(*out_display);
+            *out_display = NULL;
+        }
     }
     return rc;
 }

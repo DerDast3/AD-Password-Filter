@@ -58,7 +58,7 @@ cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rul
 if errorlevel 1 exit /b 1
 
 echo [5/6] build\ADpassGui.exe
-cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS /MAP:"build\ADpassGui.map" comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib netapi32.lib
+cl %FLAGS% /MT gui\adpassgui.c gui\adbrowse.c gui\dialogscale.c pwsvc\adquery.c pwsvc\rules.c common\sids_win.c %COMMON% build\gui.res /Fo:build\ /Fe:build\ADpassGui.exe /link /SUBSYSTEM:WINDOWS /MAP:"build\ADpassGui.map" comctl32.lib advapi32.lib kernel32.lib gdi32.lib user32.lib wldap32.lib netapi32.lib
 if errorlevel 1 exit /b 1
 
 echo [6/6] selftest

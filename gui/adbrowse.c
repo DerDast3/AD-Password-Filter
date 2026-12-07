@@ -266,7 +266,7 @@ static int ab_cmp_items(const void *a, const void *b)
 /* DC of the logged-on user's domain (works on member servers too).
    Returns 1 and the DC name, or 0 when the machine is not domain-joined
    (no LDAP attempt is made in that case - the caller reports the error). */
-static int ab_find_dc(char *host, size_t cap)
+int adbrowse_find_dc(char *host, size_t cap)
 {
     PDOMAIN_CONTROLLER_INFOA dci = NULL;
     const char *p;
@@ -808,7 +808,7 @@ int adbrowse_pick(HWND parent, HINSTANCE hInst, int mode,
             ab_dbg("[adbrowse] opening in MOCK mode (mode=%s root=%s)",
                    ctx.group_mode ? "group" : "ou", ctx.root_dn);
         } else {
-            if (ab_find_dc(ctx.host, sizeof(ctx.host)))
+            if (adbrowse_find_dc(ctx.host, sizeof(ctx.host)))
                 ab_dbg("[adbrowse] opening (mode=%s host=%s)", ctx.group_mode ? "group" : "ou", ctx.host);
             else {
                 ctx.host[0] = '\0';

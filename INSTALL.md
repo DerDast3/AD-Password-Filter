@@ -252,6 +252,18 @@ enumerated in the background, so the dialog opens immediately and large
 domains stay responsive. On machines that are not domain-joined it
 reports an error and closes.
 
+## Test tab with live AD data
+
+The GUI's **Test** tab evaluates a condition against sample data. With the
+**Load from AD** button it becomes a real "what would happen to account X
+with password Y?" tool: enter a sAMAccountName, press **Load from AD** and
+the fields DN, Groups (tokenGroups SIDs) and Fullname are filled from the
+domain (the DC is discovered via DsGetDcName, so this also works on member
+servers). `IsMemberOf` then evaluates against the real memberships and
+`IsLocatedIn/IsLocatedBelow` resolve their GUIDs via LDAP. Without a
+reachable AD those predicates evaluate FALSE and the dry evaluator still
+works.
+
 ## Wine test suite (no AD / no elevation needed)
 
 Quick native battery (also on a DC or any Windows box):

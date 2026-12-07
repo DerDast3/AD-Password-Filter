@@ -268,7 +268,7 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
         adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL, msg, NULL, NULL);
         goto accept;
     }
-    if (adq_read_account(sid, &dn, &groups, &ngroups) != 0) {
+    if (adq_read_account(sid, &dn, &groups, &ngroups, NULL) != 0) {
         wchar_t msg[256];
         _snwprintf(msg, 256, L"AD read failed for '%s'", account);
         adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL, msg, NULL, NULL);

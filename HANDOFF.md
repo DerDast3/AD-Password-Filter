@@ -233,7 +233,14 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
   OK enable/disable, OK ignored)
-- **Patterns-Tab dynamischer Button:** EIN Button (IDC_V_SET) folgt dem
+- **Test-Tab "Load from AD":** Account-Feld (sAMAccountName) -> Button
+  fuellt DN/tokenGroups-SIDs/displayName aus dem AD (DC via DsGetDcName,
+  adq_set_ldap_host; adq_read_account hat jetzt out_display-Param,
+  adq_ldap_connect mit ldap_connect-Timeout). ctx.resolve_guid im
+  Test-Tab verkabelt (adq_dn_from_guid, DNs in g_test_dns, Freigabe im
+  Eval-Handler) -> IsLocated* evaluiert im GUI jetzt MIT AD. adquery.c
+  ist jetzt Teil des GUI-Builds (Makefile + build_vs2022.bat).
+- **Patterns-Tab dynamischer Button:**- **Patterns-Tab dynamischer Button:** EIN Button (IDC_V_SET) folgt dem
   Namensfeld: leer -> disabled/"Add", Name existiert in der Gruppe ->
   "Set" (ueberschreibt by name), sonst "Add" (legt neu an). Update-Hooks
   an EN_CHANGE(V_NAME), Listen-Selektion, Del, Gruppenwechsel, Postinit.
