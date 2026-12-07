@@ -787,6 +787,7 @@ static void patterns_rebuild(void);
 static void kg_list_rebuild(void);
 static void ou_list_rebuild(void);
 static void select_first_entries(void);
+static void clamp_selections(void);
 static void service_fields_load(void);
 static void rules_load_ui(int idx);
 
@@ -1442,6 +1443,7 @@ static void gui_apply(void)
     dbg_logf("apply: written (rules=%d policies=%d pattern-groups=%d knowngroups=%d knownou=%d)",
              g_nrules, g_npolicies, g_ngroups, g_nknown, g_nous);
     g_dirty = 0;
+    clamp_selections();
     rules_list_rebuild();
     policy_combo_rebuild();
     policies_list_rebuild();
@@ -1449,7 +1451,9 @@ static void gui_apply(void)
     ou_list_rebuild();
     kg_list_rebuild();
     rules_load_ui(g_selRules);
-    select_first_entries();
+    policies_load_ui(g_selPolicies);
+    patterns_name_button_update(g_tabWnd[2]);
+    dbg_logf("apply: selection kept (rules=%d policies=%d)", g_selRules, g_selPolicies);
     Statusf(L"Applied - ADpassSvc picks the changes up live (no restart needed).");
 }
 
@@ -1459,10 +1463,12 @@ static void select_first_entries(void)
 {
     if (g_nrules > 0) {
         g_selRules = 0;
+        SendMessageW(Dlg(0, IDC_R_LIST), LB_SETCURSEL, 0, 0);
         rules_load_ui(0);
     }
     if (g_npolicies > 0) {
         g_selPolicies = 0;
+        SendMessageW(Dlg(1, IDC_P_LIST), LB_SETCURSEL, 0, 0);
         policies_load_ui(0);
     }
     if (g_ngroups > 0)
@@ -1471,6 +1477,29 @@ static void select_first_entries(void)
         ou_selection_changed(0);
     if (g_nknown > 0)
         kg_selection_changed(0);
+}
+
+/* Keep the user's selections across Apply/Refresh: clamp the indices to
+   the reloaded model (a deleted entry falls back to the last remaining
+   one, empty lists deselect). The *_list_rebuild calls then show the
+   selection and the *_load_ui calls fill the editors with the SAME
+   entry - editor and list stay consistent. */
+static void clamp_selections(void)
+{
+    if (g_selRules >= g_nrules)
+        g_selRules = g_nrules - 1;
+    if (g_selPolicies >= g_npolicies)
+        g_selPolicies = g_npolicies - 1;
+    if (g_selGroup >= g_ngroups) {
+        g_selGroup = g_ngroups - 1;
+        g_selVal = -1;
+    }
+    if (g_selVal >= 0 && g_selGroup >= 0 && g_selVal >= g_groups[g_selGroup].n)
+        g_selVal = -1;
+    if (g_selOU >= g_nous)
+        g_selOU = g_nous - 1;
+    if (g_selKG >= g_nknown)
+        g_selKG = g_nknown - 1;
 }
 
 static void switch_tab(int n)
@@ -2628,9 +2657,9 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                             L"ADpassGui", MB_YESNO | MB_ICONQUESTION) != IDYES)
                 break;
             g_dirty = 0;
-            g_selRules = g_selPolicies = g_selGroup = g_selVal = g_selKG = g_selOU = -1;
             gui_load_all();
             gui_load_domain_sid();
+            clamp_selections();
             rules_list_rebuild();
             policy_combo_rebuild();
             policies_list_rebuild();
@@ -2638,8 +2667,9 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             ou_list_rebuild();
             kg_list_rebuild();
             service_fields_load();
+            test_tab_load();
             rules_load_ui(g_selRules);
-            select_first_entries();
+            policies_load_ui(g_selPolicies);
             Statusf(L"Reloaded from the registry.");
             break;
         case IDC_CANCEL:

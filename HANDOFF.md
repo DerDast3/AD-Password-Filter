@@ -233,7 +233,13 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
   OK enable/disable, OK ignored)
-- **Test-Tab "Load from AD":** Account-Feld (sAMAccountName) -> Button
+- **Apply/Refresh behaelt die Selektion:** vorher sprang der Editor auf
+  Regel 1 waehrend die Liste die alte Selektion zeigte (select_first_entries
+  nach den Rebuilds). Jetzt: clamp_selections() (geloeschte Eintraege ->
+  letzter verbleibender), Rebuilds + *_load_ui laden den GLEICHEN Eintrag;
+  select_first_entries nur noch beim Startup (mit LB_SETCURSEL-Sync fuer
+  Rules-/Policies-Liste - dort fehlte das Highlight voellig).
+- **Test-Tab "Load from AD":**- **Test-Tab "Load from AD":** Account-Feld (sAMAccountName) -> Button
   fuellt DN/tokenGroups-SIDs/displayName aus dem AD (DC via DsGetDcName,
   adq_set_ldap_host; adq_read_account hat jetzt out_display-Param,
   adq_ldap_connect mit ldap_connect-Timeout). ctx.resolve_guid im
