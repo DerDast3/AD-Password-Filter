@@ -35,7 +35,10 @@ build/harness.exe: test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc
 build/gui.res: gui/gui.rc gui/app.manifest gui/resource.h common/version.h | build
 	$(WINDRES) -I gui -I common -I /usr/x86_64-w64-mingw32/include gui/gui.rc -O coff -o build/gui.res
 
-build/ADpassGui.exe: gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/adquery.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res | build
+gui/doku_text.h: DOKU.md tools/gen_doku.awk
+	awk -f tools/gen_doku.awk DOKU.md > gui/doku_text.h
+
+build/ADpassGui.exe: gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/adquery.c pwsvc/rules.c common/sids_win.c gui/doku_text.h $(COMMON) build/gui.res | build
 	$(CC) $(WINCFLAGS) -mwindows -o $@ gui/adpassgui.c gui/adbrowse.c gui/dialogscale.c pwsvc/adquery.c pwsvc/rules.c common/sids_win.c $(COMMON) build/gui.res -static -lcomctl32 -ladvapi32 -lkernel32 -lgdi32 -luser32 -lwldap32 -lnetapi32
 
 host-selftest: test/harness.c pwsvc/rules.c $(COMMON) common/sids_host.c | build
@@ -43,6 +46,8 @@ host-selftest: test/harness.c pwsvc/rules.c $(COMMON) common/sids_host.c | build
 	./build/harness_host selftest
 
 test: host-selftest
+
+doku: gui/doku_text.h
 
 clean:
 	rm -rf build

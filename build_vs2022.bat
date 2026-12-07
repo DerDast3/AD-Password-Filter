@@ -31,7 +31,7 @@ echo this script from there.
 exit /b 1
 
 :havecl
-set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAsc /Fa"build\\code\\" "
+set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /utf-8 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAscbuild\code\"
 set "COMMON=common\proto.c common\rex.c common\util.c"
 
 echo [1/6] resources (mc + rc)

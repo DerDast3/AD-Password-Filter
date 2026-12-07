@@ -636,6 +636,29 @@ static ab_item *ab_sel_item(HWND tree)
     return (ab_item *)tvi.lParam;
 }
 
+/* shared by the OK button and the scripted auto-pick: validates the
+   selection against the mode and copies it into ctx */
+static void ab_accept(HWND h, ab_ctx *ctx)
+{
+    ab_item *it = ab_sel_item(GetDlgItem(h, IDC_AB_TREE));
+    int acceptable = 0;
+
+    if (it) {
+        if (ctx->group_mode)
+            acceptable = it->type == ADB_TYPE_GROUP && it->sid[0];
+        else
+            acceptable = (it->type == ADB_TYPE_OU || it->type == ADB_TYPE_CONTAINER) && it->guid[0];
+    }
+    if (it && acceptable) {
+        ctx->sel = *it;
+        ctx->ok = 1;
+        ab_dbg("[adbrowse] OK: name='%s' guid='%s' sid='%s'", it->name, it->guid, it->sid);
+    } else if (it) {
+        ab_dbg("[adbrowse] OK ignored: '%s' type=%d not acceptable in mode=%s",
+               it->name, it->type, ctx->group_mode ? "group" : "ou");
+    }
+}
+
 static void ab_update_ok(HWND h, ab_ctx *ctx)
 {
     ab_item *it = ab_sel_item(GetDlgItem(h, IDC_AB_TREE));
@@ -714,7 +737,10 @@ static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 if (found) {
                     TreeView_SelectItem(tree, found);
                     ab_dbg("[adbrowse] auto-pick '%s' -> selected", pick);
-                    PostMessageW(h, WM_COMMAND, MAKEWPARAM(IDC_AB_OK, 0), 0);
+                    /* accept synchronously - a posted WM_COMMAND would wait
+                       behind the queued tab postinits (help fill etc.) */
+                    ab_accept(h, ctx);
+                    DestroyWindow(h);
                 } else {
                     ab_dbg("[adbrowse] auto-pick '%s' -> NOT FOUND", pick);
                 }
@@ -750,26 +776,10 @@ static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case IDC_AB_OK: {
-            ab_item *it = ab_sel_item(GetDlgItem(h, IDC_AB_TREE));
-            int acceptable = 0;
-            if (it) {
-                if (ctx->group_mode)
-                    acceptable = it->type == ADB_TYPE_GROUP && it->sid[0];
-                else
-                    acceptable = (it->type == ADB_TYPE_OU || it->type == ADB_TYPE_CONTAINER) && it->guid[0];
-            }
-            if (it && acceptable) {
-                ctx->sel = *it;
-                ctx->ok = 1;
-                ab_dbg("[adbrowse] OK: name='%s' guid='%s' sid='%s'", it->name, it->guid, it->sid);
-            } else if (it) {
-                ab_dbg("[adbrowse] OK ignored: '%s' type=%d not acceptable in mode=%s",
-                       it->name, it->type, ctx->group_mode ? "group" : "ou");
-            }
+        case IDC_AB_OK:
+            ab_accept(h, ctx);
             DestroyWindow(h);
             break;
-        }
         case IDC_AB_CANCEL:
             ab_dbg("[adbrowse] cancel");
             DestroyWindow(h);
@@ -819,8 +829,18 @@ int adbrowse_pick(HWND parent, HINSTANCE hInst, int mode,
     }
 
     h = GuiCreateDialogParam(hInst, MAKEINTRESOURCEW(IDD_ADBROWSE), parent, ab_proc, (LPARAM)&ctx);
-    if (!h)
-        return 0;
+    if (!h) {
+        /* the mock auto-pick accepts and destroys the dialog inside
+           WM_INITDIALOG - the result is already in ctx */
+        if (ctx.ok) {
+            strncpy(out_name, ctx.sel.name, name_cap - 1);
+            out_name[name_cap - 1] = '\0';
+            strncpy(out_value, mode == ADB_MODE_GROUP ? ctx.sel.sid : ctx.sel.guid, value_cap - 1);
+            out_value[value_cap - 1] = '\0';
+            rc = 1;
+        }
+        return rc;
+    }
     EnableWindow(parent, FALSE);
     ShowWindow(h, SW_SHOW);
     while (IsWindow(h) && GetMessageW(&m, NULL, 0, 0) > 0) {

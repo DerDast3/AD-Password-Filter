@@ -10,6 +10,7 @@
 #define IDD_TEST        106
 #define IDD_KNOWNOU     107
 #define IDD_ADBROWSE    108
+#define IDD_HELP        109
 
 #define IDI_OU          110
 #define IDI_GROUP       111
@@ -89,5 +90,7 @@
 #define IDC_T_EVAL      2509
 #define IDC_T_OUT       2510
 #define IDC_T_LOADAD    2511
+
+#define IDC_HELP_EDIT   2801
 
 #endif

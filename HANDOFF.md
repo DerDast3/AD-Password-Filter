@@ -233,6 +233,24 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
   OK enable/disable, OK ignored)
+- **AD-Browser Auto-Pick akzeptiert synchron:** statt WM_COMMAND zu posten
+  (das hintern den queued Tab-Postinits - help_fill 1300 Inserts, unter
+  Wine >16s - erst spaet ankaeme) ruft der Auto-Pick jetzt direkt
+  ab_accept() auf und zerstoert den Dialog in WM_INITDIALOG;
+  adbrowse_pick behandelt den h==NULL-Fall (ctx.ok bereits gesetzt).
+  17. **Policies-Expansion im Test-Tab:** Send to Test / Copy haengt die
+  kompilierten Policy-AND-Terme an die Condition (wie load_rules),
+  Statuszeile nennt die Policy. 18. **ADpassGui FontSize** (REG_DWORD,
+  default 0 = berechnet; 4..96 = absolute Punktgroesse), Templates 12 -> 11
+  Arial; build_vs2022 /utf-8 (generiertes doku_text.h enthaelt UTF-8).
+  19. **MarkDirty-Spurious:** programmatische EN_CHANGE arrive asynchron
+  NACH dem Suppress-Fenster -> Content-Vergleich vor MarkDirty in den
+  Rules-Handlern (COND/WEIGHT/POLICY); purge_queued_edit_commands
+  (Sleep 30 + WM_COMMAND-Drain) nach Lade-Sequenzen. 20. **Umlaute im
+  DN:** wldap32-ANSI-Werte sind CP_ACP-kodiert -> adq_acp_to_utf8 in
+  adquery (DN/displayName/GUID-DN). Help-Tab: RICHEDIT50W mit
+  eingebettetem DOKU.md (gui/doku_text.h, tools/gen_doku.awk,
+  "make doku" regeneriert).
 - **Apply/Refresh behaelt die Selektion:** vorher sprang der Editor auf
   Regel 1 waehrend die Liste die alte Selektion zeigte (select_first_entries
   nach den Rebuilds). Jetzt: clamp_selections() (geloeschte Eintraege ->
