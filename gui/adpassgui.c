@@ -232,10 +232,25 @@ static wchar_t *widen(const char *s)
     }
 }
 
+/* Edit controls deliver programmatic EN_CHANGE asynchronously (queued):
+   after a load sequence with g_suppressEdit the queued notifications fire
+   with the flag already cleared and spuriously mark the model dirty
+   (close prompt despite Apply). Purge them while suppression is active. */
+static void purge_queued_edit_commands(void)
+{
+    MSG m;
+
+    g_suppressEdit = 1;
+    while (PeekMessageW(&m, NULL, WM_COMMAND, WM_COMMAND, PM_REMOVE))
+        ;
+    g_suppressEdit = 0;
+}
+
 static void MarkDirty(void)
 {
     if (!g_dirty) {
         g_dirty = 1;
+        dbg_logf("MarkDirty fired");
         Statusf(L"Unsaved changes - use Apply to write them to the registry.");
     }
 }
@@ -1346,6 +1361,7 @@ static void rules_selection_changed(int newIdx)
     rules_save_ui(g_selRules);
     g_selRules = newIdx;
     rules_load_ui(g_selRules);
+    purge_queued_edit_commands();
 }
 
 static void policies_selection_changed(int newIdx)
@@ -1353,6 +1369,7 @@ static void policies_selection_changed(int newIdx)
     policies_save_ui(g_selPolicies);
     g_selPolicies = newIdx;
     policies_load_ui(g_selPolicies);
+    purge_queued_edit_commands();
 }
 
 static void patterns_group_changed(int newIdx)
@@ -1363,6 +1380,7 @@ static void patterns_group_changed(int newIdx)
     set_edit_utf8(g_tabWnd[2], IDC_V_NAME, "");
     set_edit_utf8(g_tabWnd[2], IDC_V_REGEX, "");
     patterns_name_button_update(g_tabWnd[2]);
+    purge_queued_edit_commands();
 }
 
 static void kg_selection_changed(int newIdx)
@@ -1376,6 +1394,7 @@ static void kg_selection_changed(int newIdx)
         set_edit_utf8(g_tabWnd[4], IDC_K_NAME, "");
         set_edit_utf8(g_tabWnd[4], IDC_K_VALUE, "");
     }
+    purge_queued_edit_commands();
 }
 
 static void ou_selection_changed(int newIdx)
@@ -1389,6 +1408,7 @@ static void ou_selection_changed(int newIdx)
         set_edit_utf8(g_tabWnd[3], IDC_OU_NAME, "");
         set_edit_utf8(g_tabWnd[3], IDC_OU_VALUE, "");
     }
+    purge_queued_edit_commands();
 }
 
 static void ou_list_rebuild(void)
@@ -1453,6 +1473,7 @@ static void gui_apply(void)
     rules_load_ui(g_selRules);
     policies_load_ui(g_selPolicies);
     patterns_name_button_update(g_tabWnd[2]);
+    purge_queued_edit_commands();
     dbg_logf("apply: selection kept (rules=%d policies=%d)", g_selRules, g_selPolicies);
     Statusf(L"Applied - ADpassSvc picks the changes up live (no restart needed).");
 }
@@ -1720,6 +1741,49 @@ static void rules_check_all(HWND parent)
 
 /* ---------------- dialog procedures ---------------- */
 
+/* The service compiles the referenced policy into the condition as AND
+   terms at load time - the Test tab must evaluate the SAME thing, so the
+   checkbox requirements are appended here as well (minlength first, like
+   the service's load_rules). */
+static void gui_append_policy_terms(int ruleIdx, char *full, size_t cap)
+{
+    GUI_POLICY *p = NULL;
+    char term[96];
+    int i;
+
+    if (ruleIdx < 0 || ruleIdx >= g_nrules)
+        return;
+    if (!g_rules[ruleIdx].policy[0])
+        return;
+    for (i = 0; i < g_npolicies && !p; i++)
+        if (adp_ci_eq(g_policies[i].name, g_rules[ruleIdx].policy))
+            p = &g_policies[i];
+    if (!p)
+        return;
+    if (p->minlength > 0) {
+        snprintf(term, sizeof(term), " AND PwdMinLen(%u)", p->minlength);
+        strncat(full, term, cap - strlen(full) - 1);
+    }
+    if (p->upper) {
+        strncat(full, " AND PwdMatch(\"[A-Z]\")", cap - strlen(full) - 1);
+    }
+    if (p->lower) {
+        strncat(full, " AND PwdMatch(\"[a-z]\")", cap - strlen(full) - 1);
+    }
+    if (p->digit) {
+        strncat(full, " AND PwdMatch(\"[0-9]\")", cap - strlen(full) - 1);
+    }
+    if (p->special) {
+        strncat(full, " AND PwdMatch(\"[^A-Za-z0-9]\")", cap - strlen(full) - 1);
+    }
+    if (p->forbidacc) {
+        strncat(full, " AND NameNotIn(\"account\")", cap - strlen(full) - 1);
+    }
+    if (p->forbidfull) {
+        strncat(full, " AND NameNotIn(\"fullname\")", cap - strlen(full) - 1);
+    }
+}
+
 static INT_PTR CALLBACK rules_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
@@ -1812,10 +1876,17 @@ static INT_PTR CALLBACK rules_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         case IDC_R_TOTEST: {
             char cond[4096];
+            rules_save_ui(g_selRules);
             get_edit_utf8(h, IDC_R_COND, cond, sizeof(cond));
+            gui_append_policy_terms(g_selRules, cond, sizeof(cond));
             set_edit_utf8(g_tabWnd[6], IDC_T_COND, cond);
             switch_tab(6);
-            Statusf(L"Condition copied to the Test tab.");
+            if (g_selRules >= 0 && g_selRules < g_nrules && g_rules[g_selRules].policy[0]) {
+                wchar_t *w = widen(g_rules[g_selRules].policy);
+                Statusf(L"Condition copied to the Test tab - policy '%ls' compiled in.", w);
+                free(w);
+            } else
+                Statusf(L"Condition copied to the Test tab (no policy).");
             break;
         }
         case IDC_R_CHECKALL:
@@ -2406,8 +2477,16 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             char cond[4096];
             if (g_selRules >= 0 && g_selRules < g_nrules) {
                 rules_save_ui(g_selRules);
-                set_edit_utf8(h, IDC_T_COND, g_rules[g_selRules].condition);
-                { wchar_t *w = widen(g_rules[g_selRules].id); Statusf(L"Condition of rule %ls copied.", w); free(w); }
+                snprintf(cond, sizeof(cond), "%s", g_rules[g_selRules].condition);
+                gui_append_policy_terms(g_selRules, cond, sizeof(cond));
+                set_edit_utf8(h, IDC_T_COND, cond);
+                {
+                    wchar_t *w = widen(g_rules[g_selRules].id);
+                    wchar_t *p = widen(g_rules[g_selRules].policy);
+                    Statusf(L"Condition of rule %ls copied - policy '%ls' compiled in.", w, p[0] ? p : L"(none)");
+                    free(w);
+                    free(p);
+                }
             } else {
                 get_edit_utf8(g_tabWnd[0], IDC_R_COND, cond, sizeof(cond));
                 set_edit_utf8(h, IDC_T_COND, cond);
@@ -2617,6 +2696,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         switch_tab(0);
         rules_load_ui(g_selRules);
         select_first_entries();
+        purge_queued_edit_commands();
         {
             wchar_t tabenv[16];
             if (GetEnvironmentVariableW(L"ADPASS_GUI_TAB", tabenv, 16) > 0) {
@@ -2670,6 +2750,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             test_tab_load();
             rules_load_ui(g_selRules);
             policies_load_ui(g_selPolicies);
+            purge_queued_edit_commands();
             Statusf(L"Reloaded from the registry.");
             break;
         case IDC_CANCEL:

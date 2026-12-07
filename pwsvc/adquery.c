@@ -11,7 +11,36 @@
 #include <string.h>
 
 #include "../common/sids.h"
+#include "../common/util.h"
 #include "adquery.h"
+
+/* wldap32's ANSI functions (LDAP_UNICODE 0) return values converted from
+   the wire UTF-8 to the local ANSI code page (CP_ACP) - umlauts arrive as
+   single CP1252 bytes, which our UTF-8 paths render as U+FFFD. Convert
+   ACP -> UTF-16 -> UTF-8 before handing values to the rest of the code. */
+static char *adq_acp_to_utf8(const char *v)
+{
+    int n;
+    wchar_t *w;
+    char *u8 = NULL;
+    size_t un = 0;
+
+    if (!v)
+        return NULL;
+    n = MultiByteToWideChar(CP_ACP, 0, v, -1, NULL, 0);
+    if (n <= 0)
+        return NULL;
+    w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+    if (!w)
+        return NULL;
+    if (MultiByteToWideChar(CP_ACP, 0, v, -1, w, n) > 0 &&
+        adp_utf16_to_utf8((const uint16_t *)w, (size_t)n - 1, &u8, &un) == 0 && u8) {
+        free(w);
+        return u8;
+    }
+    free(w);
+    return NULL;
+}
 
 static void adq_ldap_cleanup(LDAP *ld, LDAPMessage *msg)
 {
@@ -177,15 +206,20 @@ int adq_read_account(const adp_sid *sid, char **out_dn, adp_sid **out_groups, in
 
     dnvals = ldap_get_values(ld, entry, (PCHAR)"distinguishedName");
     if (dnvals && ldap_count_values(dnvals) > 0) {
-        *out_dn = strdup(dnvals[0]);
+        *out_dn = adq_acp_to_utf8(dnvals[0]);
+        if (!*out_dn)
+            *out_dn = strdup(dnvals[0]);
     }
     if (dnvals)
         ldap_value_free(dnvals);
 
     if (out_display) {
         dispvals = ldap_get_values(ld, entry, (PCHAR)"displayName");
-        if (dispvals && ldap_count_values(dispvals) > 0)
-            *out_display = strdup(dispvals[0]);
+        if (dispvals && ldap_count_values(dispvals) > 0) {
+            *out_display = adq_acp_to_utf8(dispvals[0]);
+            if (!*out_display)
+                *out_display = strdup(dispvals[0]);
+        }
         if (dispvals)
             ldap_value_free(dispvals);
     }
@@ -250,7 +284,9 @@ int adq_dn_from_guid(const char *guid_utf8, char **out_dn)
         if (entry) {
             dnvals = ldap_get_values(ld, entry, (PCHAR)"distinguishedName");
             if (dnvals && ldap_count_values(dnvals) > 0) {
-                *out_dn = strdup(dnvals[0]);
+                *out_dn = adq_acp_to_utf8(dnvals[0]);
+        if (!*out_dn)
+            *out_dn = strdup(dnvals[0]);
                 rc = 0;
             }
             if (dnvals)

@@ -14,7 +14,7 @@
 #define DSZ_ROOT L"SOFTWARE\\madeByDast\\ADpassGui"
 #define DSZ_REF_W_DEFAULT 1920u
 #define DSZ_REF_H_DEFAULT 1080u
-#define DSZ_BASE_PT 12
+#define DSZ_BASE_PT 11
 
 static float dsz_scale = 1.0f;
 
@@ -40,7 +40,16 @@ void DszInit(void)
 {
     DWORD w = dsz_reg_dword(L"DesignWidth", DSZ_REF_W_DEFAULT);
     DWORD h = dsz_reg_dword(L"DesignHeight", DSZ_REF_H_DEFAULT);
+    DWORD fs = dsz_reg_dword(L"FontSize", 0);
     float sx, sy;
+
+    /* FontSize override: 0 (default, seeded when missing) = compute the
+       scale from DesignWidth/DesignHeight; 4..96 = use that point size
+       directly instead of the relative computation. */
+    if (fs > 3 && fs < 97) {
+        dsz_scale = (float)fs / (float)DSZ_BASE_PT;
+        return;
+    }
 
     sx = (float)GetSystemMetrics(SM_CXSCREEN) / (float)w;
     sy = (float)GetSystemMetrics(SM_CYSCREEN) / (float)h;
