@@ -176,6 +176,16 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     Fix: `PCHAR attrs[5]`, objectSid immer anfordern (OUs haben keins),
     attrs[4] = NULL. Merksatz: Attrs-Arrays fuer wldap32 IMMER explizit
     NULL-terminieren, egal welche Zweige sie fuellen.
+21. **class_complement verlangt sortierte Ranges** (im Feld gefunden,
+    sicherheitsrelevant!): `[^A-Za-z0-9]` fuegt die Ranges in
+    Einfuege-Reihenfolge hinzu (A-Z, a-z, 0-9) - der Komplement-Durchlauf
+    erwartete sortiert und verschluckte die unsortierten 0-9 -> die
+    negierte Klasse matchte ZIFFERN (und je nach Reihenfolge mehr):
+    RequireSpecial-Praedikate (PwdMatch("[^A-Za-z0-9]")) waren wirkungslos,
+    4-von-4-Regeln faktisch 3-von-4. Selftest hatte es verpasst ("ab!"
+    matcht zufaellig auch korrekt). Fix: tmp vor dem Durchlauf nach lo
+    sortieren (Insertion-Sort); Regressionen in der rex-Batterie
+    (abc/aA0/uhuUHUuhuUHU7890 -> NO-MATCH, ab! -> MATCH).
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
