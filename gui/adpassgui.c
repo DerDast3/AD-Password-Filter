@@ -22,6 +22,8 @@
 #include "../common/rex.h"
 #include "../pwsvc/rules.h"
 
+static void dbg_logf(const char *fmt, ...);
+
 #define APP_REG_ROOT L"SOFTWARE\\madeByDast\\ADpassSvc"
 #include "../common/knowngroups_seed.h"
 
@@ -134,6 +136,8 @@ static void lv_set_columns(HWND lv, int pct_first)
     w0 = w * pct_first / 100;
     ListView_SetColumnWidth(lv, 0, w0);
     ListView_SetColumnWidth(lv, 1, w - w0);
+    dbg_logf("lv_set_columns: client=%d sub=%d col0=%d col1=%d items=%d",
+             r.right, sub, w0, w - w0, ListView_GetItemCount(lv));
 }
 
 static int dbg_enabled(void)
@@ -737,6 +741,7 @@ static int gui_seed_knowngroups(void)
 /* ---------------- apply (validation + write) ---------------- */
 
 static void rules_list_rebuild(void);
+static void patterns_name_button_update(HWND h);
 static void policies_list_rebuild(void);
 static void patterns_rebuild(void);
 static void kg_list_rebuild(void);
@@ -1159,6 +1164,27 @@ static void patterns_load_values(void)
     lv_set_columns(lv, 30);
 }
 
+/* Debug aid for scripted UI tests: dump the pattern tab's control rects
+   (window-relative) once the layout has settled - run on WM_TIMER because
+   the DSZ font relayout moves controls after WM_INITDIALOG. */
+static void patterns_dump_rects(HWND h)
+{
+    int ids[6] = { IDC_V_LIST, IDC_V_NAME, IDC_V_REGEX, IDC_V_SAMPLE, IDC_V_SET, IDC_V_DEL };
+    const char *nm[6] = { "list", "name", "regex", "sample", "set", "del" };
+    RECT rw;
+    int k;
+
+    GetWindowRect(g_main, &rw);
+    for (k = 0; k < 6; k++) {
+        RECT rc;
+        HWND c = GetDlgItem(h, ids[k]);
+        if (c && GetWindowRect(c, &rc))
+            dbg_logf("patterns rect %s: rel %ld,%ld .. %ld,%ld",
+                     nm[k], (long)(rc.left - rw.left), (long)(rc.top - rw.top),
+                     (long)(rc.right - rw.left), (long)(rc.bottom - rw.top));
+    }
+}
+
 /* Live test of the regex edit against the sample password edit; called on
    EN_CHANGE of both (the sample is test-only and never marks the model). */
 static void patterns_regex_status(HWND h)
@@ -1295,6 +1321,7 @@ static void patterns_group_changed(int newIdx)
     patterns_rebuild();
     set_edit_utf8(g_tabWnd[2], IDC_V_NAME, "");
     set_edit_utf8(g_tabWnd[2], IDC_V_REGEX, "");
+    patterns_name_button_update(g_tabWnd[2]);
 }
 
 static void kg_selection_changed(int newIdx)
@@ -1826,6 +1853,28 @@ static int pattern_name_exists(void *user, const char *name)
     return 0;
 }
 
+/* The single Add/Set button follows the pattern name edit: disabled when
+   the name is empty, "Set" when a pattern of that name exists in the
+   selected group (overwrite), "Add" otherwise (create). */
+static void patterns_name_button_update(HWND h)
+{
+    char name[64];
+    HWND btn = GetDlgItem(h, IDC_V_SET);
+    int exists = 0;
+
+    get_edit_utf8(h, IDC_V_NAME, name, sizeof(name));
+    if (!name[0]) {
+        EnableWindow(btn, FALSE);
+        SetWindowTextW(btn, L"Add");
+        dbg_logf("patterns name button: name='' -> Add (disabled)");
+        return;
+    }
+    exists = pattern_name_exists((void *)(intptr_t)g_selGroup, name);
+    EnableWindow(btn, TRUE);
+    SetWindowTextW(btn, exists ? L"Set" : L"Add");
+    dbg_logf("patterns name button: name='%s' -> %s", name, exists ? "Set" : "Add");
+}
+
 static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
@@ -1836,19 +1885,29 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         lv_add_column(lv, L"Regex", 300, 1);
         dbg_logf("patterns listview columns initialized (post-relayout), items=%d",
                  (int)ListView_GetItemCount(lv));
+        SetTimer(h, 7, 3000, NULL);
         patterns_load_values();
+        patterns_name_button_update(h);
         return TRUE;
     }
+    case WM_TIMER:
+        if (wp == 7) {
+            KillTimer(h, 7);
+            patterns_dump_rects(h);
+        }
+        break;
     case WM_NOTIFY: {
         NMHDR *nm = (NMHDR *)lp;
         if (nm->idFrom == IDC_V_LIST && nm->code == LVN_ITEMCHANGED) {
             NMLISTVIEW *nml = (NMLISTVIEW *)lp;
             if (nml->uNewState & LVIS_SELECTED) {
                 g_selVal = nml->iItem;
+                dbg_logf("patterns list select row=%d group=%d", g_selVal, g_selGroup);
                 if (g_selGroup >= 0 && g_selVal < g_groups[g_selGroup].n) {
                     set_edit_utf8(h, IDC_V_NAME, g_groups[g_selGroup].vals[g_selVal].name);
                     set_edit_utf8(h, IDC_V_REGEX, g_groups[g_selGroup].vals[g_selVal].regex);
                 }
+                patterns_name_button_update(h);
             }
         }
         break;
@@ -1868,48 +1927,23 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 patterns_regex_status(h);
             break;
         case IDC_V_NAME:
-            if (HIWORD(wp) == EN_CHANGE)
+            if (HIWORD(wp) == EN_CHANGE) {
                 MarkDirty();
-            break;
-        case IDC_V_ADD: {
-            char name[64];
-            GUI_PATTERN *pt;
-
-            if (g_selGroup < 0 || g_selGroup >= g_ngroups) {
-                Statusf(L"Select a pattern group first.");
-                break;
+                patterns_name_button_update(h);
             }
-            if (g_groups[g_selGroup].n >= MAX_PATVALS) {
-                Statusf(L"Pattern limit (%d) reached for this group.", MAX_PATVALS);
-                break;
-            }
-            adp_unique_name("new", pattern_name_exists,
-                            (void *)(intptr_t)g_selGroup, name, sizeof(name));
-            pt = &g_groups[g_selGroup].vals[g_groups[g_selGroup].n];
-            memset(pt, 0, sizeof(GUI_PATTERN));
-            snprintf(pt->name, sizeof(pt->name), "%s", name);
-            snprintf(pt->regex, sizeof(pt->regex), "\\x00");
-            g_groups[g_selGroup].n++;
-            g_selVal = g_groups[g_selGroup].n - 1;
-            patterns_load_values();
-            set_edit_utf8(h, IDC_V_NAME, pt->name);
-            set_edit_utf8(h, IDC_V_REGEX, pt->regex);
-            set_edit_utf8(h, IDC_V_SAMPLE, "");
-            SetFocus(GetDlgItem(h, IDC_V_NAME));
-            MarkDirty();
-            dbg_logf("patterns add: placeholder '%s' with \\x00 regex in group '%s'",
-                     pt->name, g_groups[g_selGroup].group);
-            Statusf(L"Placeholder added - edit name and regex, then press Set.");
             break;
-        }
         case IDC_V_SET: {
             char name[64], rx[512];
             GUI_PATTERN *pt;
-            int i, found = -1;
+            int i, found = -1, added;
             get_edit_utf8(h, IDC_V_NAME, name, sizeof(name));
             get_edit_utf8(h, IDC_V_REGEX, rx, sizeof(rx));
             if (!name[0] || !rx[0]) {
                 Statusf(L"Value name and regex are both required.");
+                break;
+            }
+            if (g_selGroup < 0 || g_selGroup >= g_ngroups) {
+                Statusf(L"Select a pattern group first.");
                 break;
             }
             {
@@ -1921,29 +1955,33 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 rex_free(r);
             }
-            if (g_selGroup < 0 || g_selGroup >= g_ngroups) {
-                Statusf(L"Select a pattern group first.");
-                break;
-            }
             for (i = 0; i < g_groups[g_selGroup].n; i++)
                 if (adp_ci_eq(g_groups[g_selGroup].vals[i].name, name))
                     found = i;
-            if (g_selVal >= 0 && g_selVal < g_groups[g_selGroup].n)
-                found = g_selVal;
             if (found < 0 && g_groups[g_selGroup].n >= MAX_PATVALS) {
                 Statusf(L"Pattern limit (%d) reached for this group.", MAX_PATVALS);
                 break;
             }
+            added = found < 0;
             if (found < 0) {
                 pt = &g_groups[g_selGroup].vals[g_groups[g_selGroup].n];
                 g_groups[g_selGroup].n++;
-            } else
+                g_selVal = g_groups[g_selGroup].n - 1;
+            } else {
                 pt = &g_groups[g_selGroup].vals[found];
+                g_selVal = found;
+            }
             memset(pt, 0, sizeof(GUI_PATTERN));
             snprintf(pt->name, sizeof(pt->name), "%s", name);
             snprintf(pt->regex, sizeof(pt->regex), "%s", rx);
             patterns_load_values();
             MarkDirty();
+            dbg_logf("patterns set: %s '%s' in group '%s'",
+                     added ? "added" : "updated", pt->name, g_groups[g_selGroup].group);
+            { wchar_t *w = widen(pt->name);
+              Statusf(L"Pattern '%ls' %ls.", w, added ? L"added" : L"updated");
+              free(w); }
+            patterns_name_button_update(h);
             break;
         }
         case IDC_V_DEL:
@@ -1955,6 +1993,8 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 patterns_load_values();
                 set_edit_utf8(h, IDC_V_NAME, "");
                 set_edit_utf8(h, IDC_V_REGEX, "");
+                set_edit_utf8(h, IDC_V_SAMPLE, "");
+                patterns_name_button_update(h);
                 MarkDirty();
             }
             break;

@@ -233,6 +233,13 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
   OK enable/disable, OK ignored)
+- **Patterns-Tab dynamischer Button:** EIN Button (IDC_V_SET) folgt dem
+  Namensfeld: leer -> disabled/"Add", Name existiert in der Gruppe ->
+  "Set" (ueberschreibt by name), sonst "Add" (legt neu an). Update-Hooks
+  an EN_CHANGE(V_NAME), Listen-Selektion, Del, Gruppenwechsel, Postinit.
+  Debug: `patterns rect <ctrl>: rel ...` Dump per WM_TIMER 3s nach
+  Postinit (Layout settles late!) + `patterns set: added|updated '<n>'`,
+  `patterns name button: ...` Zeilen im GUI-Log.
 - **GUI-Test-Hooks (skriptiert):** `ADPASS_GUI_AUTOADD=ou|group` (echter
   Add-Flow), `ADPASS_GUI_AUTOAPPLY=1`, `ADPASS_GUI_AUTOCHECK=1`;
   `ADPASS_TRUST_ANY_SERVER=1` (nur harness!) umgeht den Server-Identitäts-
@@ -318,6 +325,12 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
 
 ## 12. Aktueller Stand konkret (Stand dieses Handoffs)
 
+- **Neu in dieser Session (Registry-Beispiel + Patterns-Button):**
+  `examples/identitaetsklassen.reg` (S15): Tech 100 (NOT Domain Users AND
+  NOT Domain Admins, 24/4of4) > Admin 90 (Domain Admins, 16/4of4) >
+  Persoenlich 10 (Domain Users; Satz >=16 mit Leerzeichen ODER 5-6
+  Woerter, UND beliebige 2 von 4 Klassen). Semantik per harness eval
+  verifiziert. Patterns-Button wie oben.
 - **Neu in dieser Session (Test-Offensive):**
   - **Gefundener + gefixter Bug:** AD-Browser-OK-Handler akzeptierte jede
     Selektion (auch bei disabled-Button, z.B. OU im Group-Modus via

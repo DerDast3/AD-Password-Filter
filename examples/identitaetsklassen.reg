@@ -1,0 +1,51 @@
+Windows Registry Editor Version 5.00
+
+; madeByDast ADpass - identification classes (identification types) example.
+;
+; Rule weights: technical (100) > administrative (90) > personal (10).
+; Identification:
+;   administrative : IsMemberOf("Domain Admins")          (seeded alias, RID 512)
+;   personal       : IsMemberOf("Domain Users")           (seeded alias, RID 513)
+;   technical      : NOT Domain Users AND NOT Domain Admins
+;                    (service accounts removed from Domain Users)
+; Personal: either a sentence (>= 16 chars including at least one space) or
+; a word sequence of 5-6 words, plus any 2 of the 4 character classes.
+; Administrative: 16 chars + all 4 classes. Technical: 24 chars + all 4.
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Policies\administrative]
+"MinLength"=dword:00000010
+"RequireUpper"=dword:00000001
+"RequireLower"=dword:00000001
+"RequireDigit"=dword:00000001
+"RequireSpecial"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Policies\technical]
+"MinLength"=dword:00000018
+"RequireUpper"=dword:00000001
+"RequireLower"=dword:00000001
+"RequireDigit"=dword:00000001
+"RequireSpecial"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\01]
+"Condition"="NOT IsMemberOf(\"Domain Users\") AND NOT IsMemberOf(\"Domain Admins\")"
+"Weight"=dword:00000064
+"Policy"="technical"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\02]
+"Condition"="IsMemberOf(\"Domain Admins\")"
+"Weight"=dword:0000005a
+"Policy"="administrative"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\03]
+"Condition"="IsMemberOf(\"Domain Users\") AND ((PwdMinLen(16) AND PwdMatch(\" \") OR PwdMatch(\"^(\\S+ ){4}\\S+$\") OR PwdMatch(\"^(\\S+ ){5}\\S+$\")) AND (PwdMatch(\"[A-Z]\") AND PwdMatch(\"[a-z]\") OR PwdMatch(\"[A-Z]\") AND PwdMatch(\"[0-9]\") OR PwdMatch(\"[A-Z]\") AND PwdMatch(\"[&_%!#+=@~:-]\") OR PwdMatch(\"[a-z]\") AND PwdMatch(\"[0-9]\") OR PwdMatch(\"[a-z]\") AND PwdMatch(\"[&_%!#+=@~:-]\") OR PwdMatch(\"[0-9]\") AND PwdMatch(\"[&_%!#+=@~:-]\")))"
+"Weight"=dword:0000000a
+
+; Optional: ban common passwords for all classes (uncomment to activate).
+; Requires the patterns\common group below.
+;
+; [HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\patterns\common]
+; "kbd-qwertz"="qwertz"
+; "kbd-123"="123"
+; "seq-abc"="abc"
+;
+; and add to every rule's Condition:  AND NotLike(\"common\")

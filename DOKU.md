@@ -961,6 +961,36 @@ Walkthrough `MusterGmbH1!` (11 characters, user under Corp):
 
 ---
 
+### S15 — Identification classes (personal / administrative / technical)
+
+Ready-to-import example: **`examples/identitaetsklassen.reg`**. Three rule
+classes, separated by weight (technical 100 > administrative 90 > personal 10):
+
+| Rule | Accounts | Requirement |
+|---|---|---|
+| 01 (W=100) | `NOT IsMemberOf("Domain Users") AND NOT IsMemberOf("Domain Admins")` — service accounts removed from Domain Users | Policy `technical`: `PwdMinLen(24)` + all 4 character classes |
+| 02 (W=90) | `IsMemberOf("Domain Admins")` | Policy `administrative`: `PwdMinLen(16)` + all 4 classes |
+| 03 (W=10) | `IsMemberOf("Domain Users")` — everyone else | either a sentence (`PwdMinLen(16)` + at least one space) or a word sequence of 5–6 words (`PwdMatch("^(\S+ ){4}\S+$")` / `{5}`), **and** any 2 of the 4 character classes |
+
+The "any 2 of 4" is expressed as OR over all six pairs of
+`[A-Z]`, `[a-z]`, `[0-9]` and the special-character class
+`[&_%!#+=@~:-]` (explicit list — a plain `[^A-Za-z0-9]` would count the
+sentence's spaces as special characters). A pure lowercase passphrase
+deliberately fails (1 of 4).
+
+Identification uses the **seeded** KnownGroups aliases (`Domain Admins`,
+`Domain Users`) — no extra configuration. To move service accounts into
+the technical class, remove them from `Domain Users` (their remaining
+groups don't matter: NOT both conditions decide). Test:
+
+    harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "Das ist ein Satz!"
+    harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "alpha beta gamma delta epsilon"
+
+(first TRUE — sentence with upper+lower+special; second FALSE — 5 words but
+only 1 of 4 classes).
+
+---
+
 ## 7. Security of the pipe connection
 
 The LSASS filter sends passwords as plaintext over a local named pipe to the
