@@ -31,7 +31,7 @@ gui_run() {
     pkill -x ADpassGui.exe 2>/dev/null
     sleep 1
     env "$@" wine "$BUILD/ADpassGui.exe" >/dev/null 2>&1 &
-    sleep 10
+    sleep 14
 }
 gui_stop() {
     pkill -x ADpassGui.exe 2>/dev/null
@@ -96,8 +96,15 @@ printf "== 5b. dynamic Add/Set button: initial state (log-verified) ==\n"
 # xdotool click automation is unreliable under Wine (focus quirks).
 log_clear
 gui_run ADPASS_GUI_TAB=2
-grep -q "patterns name button: name='' -> Add (disabled)" "$GLOG" && pass "empty name disables button (label Add)" || fail "empty name disables button (label Add)"
-grep -q "patterns rect set:" "$GLOG" && pass "layout settled (rect dump)" || fail "layout settled (rect dump)"
+OK1=0; OK2=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    grep -q "patterns name button: name='' -> Add (disabled)" "$GLOG" && OK1=1
+    grep -q "patterns rect set:" "$GLOG" && OK2=1
+    [ "$OK1" = 1 ] && [ "$OK2" = 1 ] && break
+    sleep 1
+done
+[ "$OK1" = 1 ] && pass "empty name disables button (label Add)" || fail "empty name disables button (label Add)"
+[ "$OK2" = 1 ] && pass "layout settled (rect dump)" || fail "layout settled (rect dump)"
 gui_stop
 
 printf "== 6. Apply refuses rules with unresolved names (validation) ==\n"

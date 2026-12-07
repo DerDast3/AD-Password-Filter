@@ -151,12 +151,22 @@ static void class_complement(P *p, int start)
 {
     rex_t *r = p->r;
     rex_range tmp[REX_MAX_CLASS_RANGES];
-    int n = r->nranges - start, i, cnt = 0;
+    int n = r->nranges - start, i, j, cnt = 0;
     uint32_t next = 0;
 
     if (n <= 0)
         return;
     memcpy(tmp, r->ranges + start, (size_t)n * sizeof(rex_range));
+    /* the complement walk below requires SORTED ranges - the caller adds
+       class members in arbitrary order ([A-Za-z0-9]: A-Z, a-z, 0-9) and an
+       unsorted pass silently swallowed out-of-order ranges, making negated
+       classes match characters they exclude (digits passed [^A-Za-z0-9]) */
+    for (i = 1; i < n; i++) {
+        rex_range key = tmp[i];
+        for (j = i - 1; j >= 0 && tmp[j].lo > key.lo; j--)
+            tmp[j + 1] = tmp[j];
+        tmp[j + 1] = key;
+    }
     r->nranges = start;
     for (i = 0; i < n && cnt < REX_MAX_CLASS_RANGES - 1; i++) {
         if (tmp[i].lo > next)
