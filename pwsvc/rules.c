@@ -616,15 +616,15 @@ void adp_rules_free(adp_rule *rules)
     }
 }
 
-int adp_rules_add(adp_rule **rules, const char *id, uint32_t weight, adp_node *cond)
+adp_rule *adp_rules_add(adp_rule **rules, const char *id, uint32_t weight, adp_node *cond)
 {
     adp_rule *r, *cur, *prev = NULL;
 
     if (!rules || !id || !cond)
-        return -1;
+        return NULL;
     r = (adp_rule *)calloc(1, sizeof(adp_rule));
     if (!r)
-        return -1;
+        return NULL;
     snprintf(r->id, sizeof(r->id), "%s", id);
     r->weight = weight;
     r->cond = cond;
@@ -637,7 +637,7 @@ int adp_rules_add(adp_rule **rules, const char *id, uint32_t weight, adp_node *c
     else
         *rules = r;
     r->next = cur;
-    return 0;
+    return r;
 }
 
 const adp_rule *adp_rule_select(const adp_rule *rules, adp_eval_ctx *ctx)

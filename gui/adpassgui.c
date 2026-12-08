@@ -2709,9 +2709,10 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                    policy terms compiled in, account match per rule, max
                    weight wins (lower subkey number on ties) */
                 adp_rule *r;
-                char fullcond[4608], detail[6144], line[256], tie[256];
+                adp_rule *built[256];
+                char fullcond[4608], detail[8192], line[256], tie[256], sample[1024];
                 size_t dlen = 0;
-                int i, neval = 0, nmatch = 0, nskip = 0;
+                int i, neval = 0, nskip = 0;
 
                 detail[0] = '\0';
                 tie[0] = '\0';
@@ -2719,18 +2720,17 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     snprintf(fullcond, sizeof(fullcond), "%s", g_rules[i].condition);
                     gui_append_policy_terms(i, fullcond, sizeof(fullcond));
                     ast = adp_parse_condition(fullcond, perr, sizeof(perr));
+                    built[i] = NULL;
                     if (!ast) {
                         _snprintf(line, sizeof(line), "  rule %s: SKIPPED - %s\r\n", g_rules[i].id, perr);
                         line[sizeof(line) - 1] = '\0';
-                    } else if (adp_rules_add(&rules, g_rules[i].id, g_rules[i].weight, ast) != 0) {
+                        nskip++;
+                    } else if ((built[i] = adp_rules_add(&rules, g_rules[i].id, g_rules[i].weight, ast)) == NULL) {
                         adp_node_free(ast);
                         continue;
                     } else {
-                        _snprintf(line, sizeof(line), "  rule %s (weight %u): %s\r\n",
-                                  g_rules[i].id, (unsigned)g_rules[i].weight,
-                                  adp_rule_account_match(rules, &ctx) ? "account match" : "no account match");
-                        line[sizeof(line) - 1] = '\0';
                         neval++;
+                        line[0] = '\0';
                     }
                     dlen += strlen(line);
                     if (dlen < sizeof(detail) - 1)
@@ -2738,9 +2738,56 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     else
                         dlen = sizeof(detail) - 1;
                 }
+                /* per-rule detail lines in REGISTRY order - each line its own
+                   rule (a single adp_rules_add return was the head pointer,
+                   which made every line evaluate the first rule) */
+                for (i = 0; i < g_nrules; i++) {
+                    if (!built[i])
+                        continue;
+                    _snprintf(line, sizeof(line), "  rule %s (weight %u): %s\r\n",
+                              g_rules[i].id, (unsigned)g_rules[i].weight,
+                              adp_rule_account_match(built[i], &ctx) ? "account match" : "no account match");
+                    line[sizeof(line) - 1] = '\0';
+                    dlen += strlen(line);
+                    if (dlen < sizeof(detail) - 1)
+                        strncat(detail, line, sizeof(detail) - dlen - 1);
+                }
+                {
+                    /* sample data block FIRST - easy to copy back for a
+                       bug report; the password is shown as length only */
+                    char glist[1024];
+                    char abuf[64] = "-", fbuf[128] = "-", dbuf[512] = "-", sbuf[128] = "-";
+                    int glen = 0;
+
+                    if (acc[0]) {
+                        snprintf(abuf, sizeof(abuf), "%s", acc);
+                        snprintf(fbuf, sizeof(fbuf), "%s", full);
+                    }
+                    if (dn[0])
+                        snprintf(dbuf, sizeof(dbuf), "%s", dn);
+                    if (domain[0])
+                        snprintf(sbuf, sizeof(sbuf), "%s", domain);
+                    for (i = 0; i < nsids && glen < (int)sizeof(glist) - 40; i++) {
+                        LPSTR s = NULL;
+                        if (ConvertSidToStringSidA((PSID)sids[i].bytes, &s)) {
+                            if (glist[0])
+                                strcat(glist, ", ");
+                            strcat(glist, s);
+                            glen = (int)strlen(glist);
+                            LocalFree(s);
+                        }
+                    }
+                    _snprintf(sample, sizeof(sample) - 1,
+                              "Sample data:\r\n  Account:     %s\r\n  Fullname:    %s\r\n  DN:          %s\r\n"
+                              "  Groups:      %s\r\n  Domain SID:  %s\r\n  Password:    <length %d, not shown>\r\n",
+                              abuf, fbuf, dbuf, glen ? glist : "-", sbuf,
+                              pwd[0] ? (int)strlen(pwd) : 0);
+                    sample[sizeof(sample) - 1] = 0;
+                }
                 if (g_nrules == 0) {
                     snprintf(out, sizeof(out), "No rules defined - the service would ACCEPT (fail-open).");
                 } else {
+                    int nmatch = 0;
                     sel = adp_rule_select(rules, &ctx);
                     for (r = rules; r; r = r->next)
                         if (adp_rule_account_match(r, &ctx))
@@ -2749,9 +2796,10 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                         result = adp_rule_evaluate(sel, &ctx);
                         if (strstr(ctx.reason, "equal weight") != NULL)
                             _snprintf(tie, sizeof(tie), "NOTE: %s\r\n", ctx.reason), tie[sizeof(tie) - 1] = '\0';
-                        _snprintf(out, sizeof(out),
+                        _snprintf(out, sizeof(out), "%s\r\n"
                                   "Tested %d rule(s): %d account match(es), %d skipped.\r\n%s\r\n"
                                   "Winner: rule %s (weight %u)\r\nVerdict: %s\r\n%s%s",
+                                  sample,
                                   neval, nmatch, nskip, detail,
                                   sel->id, (unsigned)sel->weight,
                                   result == 1 ? "TRUE" : "FALSE",
@@ -2766,10 +2814,11 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                         if (tie[0])
                             strncat(out, tie, sizeof(out) - strlen(out) - 1);
                     } else {
-                        _snprintf(out, sizeof(out),
+                        _snprintf(out, sizeof(out), "%s\r\n"
                                   "Tested %d rule(s): %d account match(es), %d skipped.\r\n%s\r\n"
-                                  "No rule matches this account - the service would ACCEPT (fail-open).",
-                                  neval, nmatch, nskip, detail);
+                                  "No rule matches this account - the service would ACCEPT (fail-open).\r\n"
+                                  "Press 'Load from AD' to fill the real account data.",
+                                  sample, neval, nmatch, nskip, detail);
                     }
                     adp_rules_free(rules);
                 }

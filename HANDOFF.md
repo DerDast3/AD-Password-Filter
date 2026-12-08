@@ -268,6 +268,16 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
   corp.local) + `ADPASS_MOCKAD_PICK=<Name>` (auto-expand/selektieren + OK);
   adbrowse schreibt `[adbrowse]`-Zeilen ins GUI-Log (fills, Selektionstyp,
   OK enable/disable, OK ignored)
+- **Test-Tab Result mit Sample-Daten + Detail-Zeilen-Fix:** das
+  Result-Feld beginnt mit dem Sample-Block (Account/Fullname/DN/Groups/
+  Domain-SID, Passwort nur als Laenge) - leicht kopierbar fuer
+  Fehlermeldungen. **Bug:** die Detail-Zeilen evaluierten alle die
+  Listen-Head-Regel (adp_rules_add-Rueckgabe war der Head) -> jede Zeile
+  zeigte dasselbe Ergebnis. Fix: adp_rules_add gibt die neue adp_rule*
+  zurueck (Signatur geaendert, 4 Aufrufer), Detail-Zeilen im zweiten
+  Durchlauf je eigene Regel in Registry-Reihenfolge. **Achtung:**
+  `!= 0`-Checks auf der neuen Pointer-Rueckgabe waren stiller
+  Abbruch (harness eval) -> `== NULL` verwenden.
 - **Test-Tab leerer Condition = ALLE Regeln:** Account-Match je Regel
   (neues adp_rule_account_match in rules.c/h), Policy-Terme kompiliert,
   Max-Weight-Gewinner + Tie-Hinweis, SKIPPED-Regeln wie der Dienst,

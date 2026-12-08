@@ -196,7 +196,7 @@ static void load_rules(void)
                 if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: %s\n", id, perr);
                 continue;
             }
-            if (adp_rules_add(&g_rules, id, weight, ast) != 0) {
+            if (adp_rules_add(&g_rules, id, weight, ast) == NULL) {
                 adp_node_free(ast);
                 if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: out of memory\n", id);
                 continue;

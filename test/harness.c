@@ -203,7 +203,7 @@ static int test_eval(const char *cond, const char *dn, const char *pwd,
     {
         adp_rule *rules = NULL;
         const adp_rule *sel;
-        if (adp_rules_add(&rules, "01", 10, ast) != 0) {
+        if (adp_rules_add(&rules, "01", 10, ast) == NULL) {
             printf("FAIL rules_add\n");
             g_fails++;
             adp_node_free(ast);
@@ -331,9 +331,9 @@ static void test_dsl(void)
         adp_eval_ctx ctx;
         const adp_rule *sel;
 
-        check(adp_rules_add(&rules, "01", 10, a1) == 0, "rules_add 1");
-        check(adp_rules_add(&rules, "02", 30, a2) == 0, "rules_add 2");
-        check(adp_rules_add(&rules, "03", 20, a3) == 0, "rules_add 3");
+        check(adp_rules_add(&rules, "01", 10, a1) != NULL, "rules_add 1");
+        check(adp_rules_add(&rules, "02", 30, a2) != NULL, "rules_add 2");
+        check(adp_rules_add(&rules, "03", 20, a3) != NULL, "rules_add 3");
         check(rules && adp_ci_eq(rules->id, "02") && rules->next && adp_ci_eq(rules->next->id, "03"),
               "rules sorted by weight desc");
         memset(&ctx, 0, sizeof(ctx));
@@ -1301,7 +1301,7 @@ static int real_main(int argc, char **argv)
             adp_rule *rules = NULL;
             const adp_rule *sel;
             int result;
-            if (adp_rules_add(&rules, "01", 10, ast) != 0)
+            if (adp_rules_add(&rules, "01", 10, ast) == NULL)
                 return 1;
             sel = adp_rule_select(rules, &ctx);
             result = sel ? adp_rule_evaluate(sel, &ctx) : -1;
