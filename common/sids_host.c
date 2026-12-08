@@ -73,6 +73,8 @@ int adp_sid_from_binary(const uint8_t *p, uint32_t len, adp_sid *out)
 {
     if (!p || !out || len < 8 || len > 68)
         return -1;
+    if (p[0] != 1 || (uint32_t)p[1] * 4 + 8 != len)
+        return -1;
     out->bytes = (uint8_t *)malloc(len);
     if (!out->bytes)
         return -1;

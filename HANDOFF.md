@@ -210,6 +210,13 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     produzierte die falsche SID -> IsMemberOf("Domain Users") FALSE ->
     Regel 01 (NOT NOT) gewann faelschlich mit echten tokenGroups.
     Fix: kein adp_sid_free im Loop; PolicyPrimaryDomainInformation
+26. **adp_sid_from_binary ohne Strukturpruefung:** tokenGroups-Bervals
+    wurden unveraendert uebernommen (nur Laenge 8..68 geprueft) - ein
+    ungueltiger Berval ergab einen "SID"-Block, dessen SubAuth-Count
+    hinter dem Block lag; ConvertSidToStringSidA las darueber und
+    produzierte Muell im ersten Groups-Feld-Eintrag ("`!Q"). Fix:
+    Strukturpruefung (Revision 1, SubAuth-Count*4+8 == Laenge) in
+    sids_win.c UND sids_host.c.
     (gejointe Domaene, auf DCs identisch) in adquery UND GUI.
 23. **Statusf mit %s + char*** (DRITTES Auftreten, im Test-Tab
     "Load from AD": "Account lookup failed for '%s'" + "AD read failed
