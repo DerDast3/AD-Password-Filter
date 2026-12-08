@@ -1950,8 +1950,13 @@ static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
             break;
         case IDC_P_MINLEN:
-            if (HIWORD(wp) == EN_CHANGE)
+            if (HIWORD(wp) == EN_CHANGE) {
+                uint32_t v;
+                if (get_edit_uint(h, IDC_P_MINLEN, &v) == 0 && g_selPolicies >= 0 &&
+                    g_selPolicies < g_npolicies && v == g_policies[g_selPolicies].minlength)
+                    break;
                 MarkDirty();
+            }
             break;
         case IDC_P_UPPER: case IDC_P_LOWER: case IDC_P_DIGIT:
         case IDC_P_SPECIAL: case IDC_P_FACC: case IDC_P_FFULL:
@@ -2133,6 +2138,12 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDC_V_REGEX:
             if (HIWORD(wp) == EN_CHANGE) {
+                char rx[512];
+                get_edit_utf8(h, IDC_V_REGEX, rx, sizeof(rx));
+                if (g_selGroup >= 0 && g_selGroup < g_ngroups && g_selVal >= 0 &&
+                    g_selVal < g_groups[g_selGroup].n &&
+                    strcmp(rx, g_groups[g_selGroup].vals[g_selVal].regex) == 0)
+                    break;
                 patterns_regex_status(h);
                 MarkDirty();
             }
@@ -2143,8 +2154,14 @@ static INT_PTR CALLBACK patterns_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDC_V_NAME:
             if (HIWORD(wp) == EN_CHANGE) {
-                MarkDirty();
+                char name[64];
+                get_edit_utf8(h, IDC_V_NAME, name, sizeof(name));
+                if (g_selGroup >= 0 && g_selGroup < g_ngroups && g_selVal >= 0 &&
+                    g_selVal < g_groups[g_selGroup].n &&
+                    strcmp(name, g_groups[g_selGroup].vals[g_selVal].name) == 0)
+                    break;
                 patterns_name_button_update(h);
+                MarkDirty();
             }
             break;
         case IDC_V_SET: {
@@ -2297,6 +2314,9 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (HIWORD(wp) == EN_CHANGE) {
                 char v[128];
                 get_edit_utf8(h, IDC_K_VALUE, v, sizeof(v));
+                if (g_selKG >= 0 && g_selKG < g_nknown &&
+                    strcmp(v, g_known[g_selKG].value) == 0)
+                    break;
                 if (!v[0]) {
                     Statusf(L"Value empty.");
                     break;
@@ -2340,8 +2360,14 @@ static INT_PTR CALLBACK knowngroups_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
             break;
         case IDC_K_NAME:
-            if (HIWORD(wp) == EN_CHANGE)
+            if (HIWORD(wp) == EN_CHANGE) {
+                char n[64];
+                get_edit_utf8(h, IDC_K_NAME, n, sizeof(n));
+                if (g_selKG >= 0 && g_selKG < g_nknown &&
+                    strcmp(n, g_known[g_selKG].alias) == 0)
+                    break;
                 MarkDirty();
+            }
             break;
         case IDC_K_SET: {
             char alias[64], value[128];
@@ -2425,6 +2451,9 @@ static INT_PTR CALLBACK knownou_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (HIWORD(wp) == EN_CHANGE) {
                 char v[48];
                 get_edit_utf8(h, IDC_OU_VALUE, v, sizeof(v));
+                if (g_selOU >= 0 && g_selOU < g_nous &&
+                    strcmp(v, g_ous[g_selOU].guid) == 0)
+                    break;
                 if (!v[0])
                     Statusf(L"Value empty.");
                 else if (adp_guid_valid(v))
@@ -2435,8 +2464,14 @@ static INT_PTR CALLBACK knownou_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
             break;
         case IDC_OU_NAME:
-            if (HIWORD(wp) == EN_CHANGE)
+            if (HIWORD(wp) == EN_CHANGE) {
+                char n[64];
+                get_edit_utf8(h, IDC_OU_NAME, n, sizeof(n));
+                if (g_selOU >= 0 && g_selOU < g_nous &&
+                    strcmp(n, g_ous[g_selOU].name) == 0)
+                    break;
                 MarkDirty();
+            }
             break;
         case IDC_OU_ADD:
             knownou_add_from_ad(g_main);
@@ -2505,6 +2540,8 @@ static INT_PTR CALLBACK service_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_S_MAXCLIENTS:
             if (HIWORD(wp) == EN_CHANGE) {
                 uint32_t v;
+                if (get_edit_uint(h, IDC_S_MAXCLIENTS, &v) == 0 && v == g_maxclients)
+                    break;
                 MarkDirty();
                 if (get_edit_uint(h, IDC_S_MAXCLIENTS, &v) == 0 && (v < 1 || v > 1024))
                     Statusf(L"MaxClients out of range (1-1024).");
@@ -2513,6 +2550,8 @@ static INT_PTR CALLBACK service_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_S_CONNTIMEOUT:
             if (HIWORD(wp) == EN_CHANGE) {
                 uint32_t v;
+                if (get_edit_uint(h, IDC_S_CONNTIMEOUT, &v) == 0 && v == g_connto)
+                    break;
                 MarkDirty();
                 if (get_edit_uint(h, IDC_S_CONNTIMEOUT, &v) == 0 && (v < 100 || v > 60000))
                     Statusf(L"ConnectTimeoutMs out of range (100-60000).");
@@ -2521,6 +2560,8 @@ static INT_PTR CALLBACK service_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_S_IOTIMEOUT:
             if (HIWORD(wp) == EN_CHANGE) {
                 uint32_t v;
+                if (get_edit_uint(h, IDC_S_IOTIMEOUT, &v) == 0 && v == g_ioto)
+                    break;
                 MarkDirty();
                 if (get_edit_uint(h, IDC_S_IOTIMEOUT, &v) == 0 && (v < 100 || v > 60000))
                     Statusf(L"IoTimeoutMs out of range (100-60000).");
@@ -2529,6 +2570,8 @@ static INT_PTR CALLBACK service_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_S_CACHEREF:
             if (HIWORD(wp) == EN_CHANGE) {
                 uint32_t v;
+                if (get_edit_uint(h, IDC_S_CACHEREF, &v) == 0 && v == g_cacheref)
+                    break;
                 MarkDirty();
                 if (get_edit_uint(h, IDC_S_CACHEREF, &v) == 0 && (v < 30 || v > 86400))
                     Statusf(L"CacheRefreshSec out of range (30-86400).");

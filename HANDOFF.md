@@ -225,7 +225,11 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     Varargs nicht typ-checken (`format(__wchar_t__,...)` ununterstuetzt)
     - stattdessen `tools/audit_fmt.sh` (make audit): grept Statusf/
     _snwprintf mit %s+narrow und dbg_logf/snprintf mit %ls. Bei neuen
-    Status-Meldungen ausfuehren.
+    Apply/Startup-Dirty in ANDEREN Tabs (Service/KnownOU/KnownGroups/
+    Patterns/Policies): gleiche Klasse - Content-Vergleich vor MarkDirty
+    in allen EN_CHANGE-Handlern (Service-Felder vs g_maxclients/...,
+    kg/ou/pattern Edits vs Modell, P_MINLEN vs Policy). Wine-Check:
+    Startup -> Close ohne Prompt, null MarkDirty im Log.
  `IDR_X RCDATA "file"` +
     `FindResourceW(..., RT_RCDATA)` - ein eigener Type-Name ("RTF") wurde
     von FindResource nicht gefunden (User-Hinweis aus der md2rtf-Session).
