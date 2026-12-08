@@ -93,4 +93,6 @@
 
 #define IDC_HELP_EDIT   2801
 
+#define IDR_DOKU_RTF    300
+
 #endif

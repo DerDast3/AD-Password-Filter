@@ -1,0 +1,1216 @@
+{\rtf1\ansi\deff0 {\fonttbl{\f0\fnil Arial;}{\f1\fmodern Courier New;}}{\colortbl ;\red31\green75\blue138;\red60\green100\blue170;\red90\green125\blue190;\red255\green255\blue0;\red5\green99\blue193;\red224\green255\blue255;\red224\green240\blue255;\red240\green240\blue240;\red0\green0\blue0;}\uc1\pard\plain\f0\fs20 \pard\plain\f0\fs20 \b\cf1\fs32 madeByDast ADpass \u226?\u128?\u148? Configuration and Rule Reference\cf0 \par
+\par
+\pard\plain\f0\fs20 This document describes how to configure \f1 ADpassSvc\f0 : registry schema, the\par
+\pard\plain\f0\fs20 evaluation logic (as formulas with worked examples), the condition language\par
+\pard\plain\f0\fs20 (DSL), the built-in regex engine, and \b 14 practical scenarios\b0  as regedit\par
+\pard\plain\f0\fs20 export blocks \u226?\u128?\u148? from a simple OU rule to a complete corporate rule set.\par
+\par
+\pard\plain\f0\fs20 Installation (build, rollout to the DCs, LSASS registration, LSASS mock test)\par
+\pard\plain\f0\fs20 is covered in \b {\field{\*\fldinst{HYPERLINK "INSTALL.md"}}{\fldrslt{\cf5\ul INSTALL.md\cf0}}}\b0 .\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 Contents\cf0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab {\field{\*\fldinst{HYPERLINK "#1-architecture-in-one-picture"}}{\fldrslt{\cf5\ul Architecture in one picture (#1-architecture-in-one-picture)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab {\field{\*\fldinst{HYPERLINK "#2-registry-schema"}}{\fldrslt{\cf5\ul Registry schema (#2-registry-schema)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab {\field{\*\fldinst{HYPERLINK "#3-evaluation-as-formulas"}}{\fldrslt{\cf5\ul Evaluation as formulas (#3-evaluation-as-formulas)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 4.\tab {\field{\*\fldinst{HYPERLINK "#4-dsl-reference-condition"}}{\fldrslt{\cf5\ul DSL reference (Condition) (#4-dsl-reference-condition)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 5.\tab {\field{\*\fldinst{HYPERLINK "#5-regex-reference"}}{\fldrslt{\cf5\ul Regex reference (#5-regex-reference)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 6.\tab {\field{\*\fldinst{HYPERLINK "#6-scenarios"}}{\fldrslt{\cf5\ul Scenarios S1\u226?\u128?\u147?S14 (#6-scenarios)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 7.\tab {\field{\*\fldinst{HYPERLINK "#7-security-of-the-pipe-connection"}}{\fldrslt{\cf5\ul Security of the pipe connection (#7-security-of-the-pipe-connection)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 8.\tab {\field{\*\fldinst{HYPERLINK "#appendix-a-obtaining-objectsid--objectguid"}}{\fldrslt{\cf5\ul Appendix A: obtaining objectSID / objectGUID (#appendix-a-obtaining-objectsid--objectguid)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 9.\tab {\field{\*\fldinst{HYPERLINK "#appendix-b-harness-cheat-sheet"}}{\fldrslt{\cf5\ul Appendix B: harness cheat sheet (#appendix-b-harness-cheat-sheet)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 10.\tab {\field{\*\fldinst{HYPERLINK "#appendix-c-event-log-reference"}}{\fldrslt{\cf5\ul Appendix C: event log reference (#appendix-c-event-log-reference)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 11.\tab {\field{\*\fldinst{HYPERLINK "#appendix-d-troubleshooting"}}{\fldrslt{\cf5\ul Appendix D: troubleshooting (#appendix-d-troubleshooting)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 12.\tab {\field{\*\fldinst{HYPERLINK "#appendix-e-security-model-and-limitations"}}{\fldrslt{\cf5\ul Appendix E: security model and limitations (#appendix-e-security-model-and-limitations)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 13.\tab {\field{\*\fldinst{HYPERLINK "#appendix-f-encryption--considered-and-rejected"}}{\fldrslt{\cf5\ul Appendix F: encryption \u226?\u128?\u148? considered and rejected (#appendix-f-encryption--considered-and-rejected)\cf0}}}\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 1. Architecture in one picture\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)\line
++---------------------------+    Named     +------------------------------------+\line
+| dastsPwdFilter.dll        |    Pipe      |  Pipe server (multithreaded)       |\line
+|  PasswordFilter() ------- | \\\\.\\pipe\\    |  -> LsaLookupNames2  (SID)         |\line
+|  on any error: TRUE       | madeByDast\\  |  -> LDAP localhost   (DN, groups)  |\line
+|                           | ADpassSvc    |  -> rule evaluation  (Condition)   |\line
++---------------------------+ <----------- |  -> verdict (accept/reject/busy)   |\line
+        plaintext passwords never leave the machine\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab The DLL is deliberately \u8220?dumb\u8221?: it packages account, display-name and\par
+\pard\plain\f0\fs20 \li720 password data into one frame and asks the service. \b Any\b0  error (service\par
+\pard\plain\f0\fs20 \li720 down, timeout, protocol error, busy) yields \f1 TRUE\f0  = the stock AD password\par
+\pard\plain\f0\fs20 \li720 complexity applies (fail-open).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab All logic lives in the service, which runs on every writable DC.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 2. Registry schema\cf0 \par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 2.1 Service configuration\cf0 \par
+\par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\f0 \par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1980 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3120 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx4155 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx5610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Value \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Type \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Default \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Range \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Effect \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1980 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3120 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4155 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 MaxClients\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {32 \cell }\pard\plain\f0\fs20\intbl \ql {1\u226?\u128?\u147?1024 \cell }\pard\plain\f0\fs20\intbl \ql {max. concurrent pipe clients (semaphore; excess connections receive \f1 BUSY\f0  \u226?\u134?\u146? DLL accepts) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1980 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3120 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4155 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx5610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ConnectTimeoutMs\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {1000 \cell }\pard\plain\f0\fs20\intbl \ql {100\u226?\u128?\u147?60000 \cell }\pard\plain\f0\fs20\intbl \ql {time the service waits when writing to a pipe client \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1980 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3120 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4155 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 IoTimeoutMs\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {2000 \cell }\pard\plain\f0\fs20\intbl \ql {100\u226?\u128?\u147?60000 \cell }\pard\plain\f0\fs20\intbl \ql {read/write timeout per client connection \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1980 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3120 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4155 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx5610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 CacheRefreshSec\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {900 \cell }\pard\plain\f0\fs20\intbl \ql {30\u226?\u128?\u147?86400 \cell }\pard\plain\f0\fs20\intbl \ql {interval for the background refresh of the GUID\u226?\u134?\u146?DN cache \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 The \b DLL\b0  timeouts (waiting for the pipe / for the answer) are fixed at\par
+\pard\plain\f0\fs20 build time (1 s / 2 s) \u226?\u128?\u148? the service is tunable via registry, the DLL is\par
+\pard\plain\f0\fs20 deliberately not.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 2.2 Rules\cf0 \par
+\par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\<nn>\f0 \par
+\par
+\pard\plain\f0\fs20 \f1 <nn>\f0  is a number (e.g. \f1 01\f0 , \f1 02\f0 , \u226?\u128?\u166?). It serves as the \b rule ID\b0  in the\par
+\pard\plain\f0\fs20 event log and as the deterministic tie-breaker for equal weights.\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1245 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2385 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3525 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Value \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Type \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Required \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Effect \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1245 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2385 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3525 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Condition\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_SZ \cell }\pard\plain\f0\fs20\intbl \ql {yes \cell }\pard\plain\f0\fs20\intbl \ql {DSL expression, see section 4. Missing \f1 Condition\f0  = catch-all (matches every account) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1245 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2385 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3525 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Weight\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {no (0) \cell }\pard\plain\f0\fs20\intbl \ql {32 bit; the \b highest weight among matching rules wins\b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1245 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2385 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3525 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Policy\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_SZ \cell }\pard\plain\f0\fs20\intbl \ql {no \cell }\pard\plain\f0\fs20\intbl \ql {name of an entry under \f1 Policies\\\f0 ; its parameters are compiled into the condition as \f1 AND\f0  terms at load time \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 2.3 Policy macros\cf0 \par
+\par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\Policies\\<name>\f0 \par
+\par
+\pard\plain\f0\fs20 Convenience shortcuts for the most common password requirements. At load\par
+\pard\plain\f0\fs20 time they are compiled into the condition of the referencing rule\par
+\pard\plain\f0\fs20 (section 3.4). A rule may add its own password predicates on top.\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Value \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Type \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b becomes \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 MinLength\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMinLen(<n>)\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireUpper\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[A-Z]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireLower\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[a-z]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireDigit\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[0-9]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireSpecial\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[^A-Za-z0-9]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ForbidAccountName\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("account")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ForbidFullName\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("fullname")\f0  \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 If \f1 Policy\f0  references a missing policy, the service logs a warning; the\par
+\pard\plain\f0\fs20 rule stays active with its own condition terms only.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 2.4 Banned patterns (\f1 NotLike\f0 )\cf0 \par
+\par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\patterns\\<group>\\<freely chosen name>\f0 \par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3026 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3026 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 <group>\f0  \cell }\pard\plain\f0\fs20\intbl \ql {name referenced by the condition: \f1 NotLike("<group>")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3026 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 <freely chosen name>\f0  \cell }\pard\plain\f0\fs20\intbl \ql {value name, only used in the event log (reason given on reject) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3026 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {value (REG_SZ) \cell }\pard\plain\f0\fs20\intbl \ql {\b regex\b0 , matched case-insensitively as a substring of the password \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 \f1 NotLike("G")\f0  is TRUE as long as \b none\b0  of the patterns in group G appears\par
+\pard\plain\f0\fs20 in the password. A hit \u226?\u134?\u146? rule condition FALSE \u226?\u134?\u146? reject; the event log names\par
+\pard\plain\f0\fs20 the value as the reason.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 2.5 Cache (managed by the service)\cf0 \par
+\par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\Cache\f0 \par
+\par
+\pard\plain\f0\fs20 The service creates and updates this itself:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx4527 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4527 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Cache\\Epoch\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD, UNIX time of the last full refresh \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4527 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Cache\\Ou\\<GUID>\\Dn\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_SZ, resolved DN of the OU \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4527 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Cache\\Ou\\<GUID>\\ResolvedAt\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD, timestamp of the resolution \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Admins may look at it; deleting entries is harmless (the service resolves\par
+\pard\plain\f0\fs20 again). GUIDs that cannot be resolved (e.g. a deleted OU) make the\par
+\pard\plain\f0\fs20 respective condition evaluate FALSE.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 2.6 Known OU names (\f1 IsLocatedIn\f0 /\f1 IsLocatedBelow\f0 )\cf0 \par
+\par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\KnownOUs\\<nice name>\f0 \par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2363 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2363 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 <nice name>\f0  \cell }\pard\plain\f0\fs20\intbl \ql {name referenced by the condition: \f1 IsLocatedIn("<nice name>")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2363 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {value (REG_SZ) \cell }\pard\plain\f0\fs20\intbl \ql {\b objectGUID\b0  of the OU (32 hex digits with dashes, \f1 \{\}\f0  optional) \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 OU predicates accept a \b GUID or a nice name\b0  (section 4.6). Invalid values\par
+\pard\plain\f0\fs20 (non-GUID) are skipped with a warning event. The list is re-read \b live\b0 ;\par
+\pard\plain\f0\fs20 a change also re-parses the rules (info event with the new entry count).\par
+\pard\plain\f0\fs20 There is no seed \u226?\u128?\u148? OUs are site-specific. The GUI tab \b KnownOU\b0  maintains\par
+\pard\plain\f0\fs20 the list and can fill it from an AD tree browser.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 3. Evaluation as formulas\cf0 \par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.1 Selection: which rule decides?\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl AccountMatch(r)  =  Condition(r)  evaluated with all password predicates = TRUE\line
+Winner           =  the rule r with maximum Weight(r) among all r with AccountMatch(r) \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Exactly \b one\b0  rule wins \u226?\u128?\u148? the one with the highest weight among those\par
+\pard\plain\f0\fs20 \li720 whose \i account part\i0  matches.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Password predicates (\f1 PwdMatch\f0 , \f1 PwdNotMatch\f0 , \f1 PwdMinLen\f0 , \f1 NotLike\f0 ,\par
+\pard\plain\f0\fs20 \li720 \f1 NameNotIn\f0 ) count as TRUE during selection but then decide the verdict.\par
+\pard\plain\f0\fs20 \li720 This lets one expression combine \u8220?who are you\u8221? and \u8220?what must your\u8221?\par
+\pard\plain\f0\fs20 \li720 password do\u8220?.\u8221?\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 Winner = \u226?\u136?\u133?\f0  (no account match) \u226?\u134?\u146? \b ACCEPT\b0  (stock AD complexity applies).\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.2 Verdict\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Verdict  =  Cond_Winner(Account, Password)  ?  ACCEPT  :  REJECT \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab TRUE = \u8220?good enough\u8221? \u226?\u134?\u146? password accepted.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab FALSE = \u8220?not good enough\u8221? \u226?\u134?\u146? password rejected; the event log contains the\par
+\pard\plain\f0\fs20 \li720 rule ID and the \b first\b0  predicate that returned FALSE (without password\par
+\pard\plain\f0\fs20 \li720 content).\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.3 Error paths (fail-open throughout)\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Parse error in Cond(r)   ->  rule r is ignored + warning event\line
+                             (bad regex, unknown group alias, unknown OU name, \u226?\u128?\u166?)\line
+GUID not resolvable      ->  predicate = FALSE (rule does not match)\line
+LDAP/SAM error in service->  ACCEPT + error event (stock AD applies)\line
+Service unreachable      ->  DLL returns TRUE (stock AD applies) \cell \row}
+\pard \par
+\pard\plain\f0\fs20 A configuration error can therefore \b never\b0  make the policy stricter than\par
+\pard\plain\f0\fs20 stock AD \u226?\u128?\u148? only softer. That is intentional: a typo should never lock\par
+\pard\plain\f0\fs20 anyone out.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.4 Policy macro expansion\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Cond_final(r)  =  Cond(r)  \u226?\u136?\u167?  PwdMinLen(n)  \u226?\u136?\u167?  PwdMatch("[A-Z]")  \u226?\u136?\u167?  \u226?\u128?\u166? \cell \row}
+\pard \par
+\pard\plain\f0\fs20 All macro terms of the referenced policy are appended as an \f1 AND\f0  chain to\par
+\pard\plain\f0\fs20 the condition at load time. Example:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Condition = "IsLocatedBelow(\\"\{g-corp\}\\")"\line
+Policy    = "standard"     with  MinLength=12, RequireUpper=1, RequireSpecial=1 \cell \row}
+\pard \par
+\pard\plain\f0\fs20 becomes\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl IsLocatedBelow("\{g-corp\}") AND PwdMinLen(12) AND PwdMatch("[A-Z]") AND PwdMatch("[^A-Za-z0-9]") \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.5 OU predicates\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Resolve(g)            =  objectGUID g  ->  DN of the OU  (cache, else LDAP <GUID=...>)\line
+IsLocatedBelow(g)     =  DN(User)  ends with  Resolve(g)   (boundary: ',' or equal)\line
+IsLocatedIn(g)        =  ParentDN(User)  ==  Resolve(g) \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \f1 g\f0  may be a \b GUID string\b0  or a \b nice name from \f1 KnownOUs\f0 \b0  (section\par
+\pard\plain\f0\fs20 4.6). A nice name is replaced by its GUID once when the rule is loaded \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 after that the GUID form is what is evaluated and cached.\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 IsLocatedBelow\f0  matches the OU itself \b and\b0  every subtree below it \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 \li720 including the \u8220?same GUID\u8221? case (then \f1 IsLocatedIn\f0  is also TRUE).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 IsLocatedIn\f0  matches only the \b direct\b0  placement (the parent OU must be\par
+\pard\plain\f0\fs20 \li720 exactly the referenced OU).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Important: \f1 Resolve(g)\f0  returns the \b full DN\b0  of the OU, e.g.\par
+\pard\plain\f0\fs20 \li720 \f1 OU=IT,OU=Corp,DC=corp,DC=local\f0  \u226?\u128?\u148? not just \f1 OU=IT\f0 .\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.6 Password predicates\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl PwdMatch(rx)     =  Search(Pwd, rx)              (case-sensitive)\line
+PwdNotMatch(rx)  =  \u194?\u172?Search(Pwd, rx)             (case-sensitive)\line
+PwdMinLen(n)     =  UTF8Length(Pwd) >= n\line
+NotLike(G)       =  \u194?\u172?\u226?\u136?\u131? (name,rx) \u226?\u136?\u136? Patterns(G) : Search_ci(Pwd, rx)\line
+NameNotIn(s)     =  \u194?\u172?Contains_ci(Pwd, Name_s)   (only if |Name_s| >= 3) \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 NotLike\f0  is case-insensitive; \f1 PwdMatch\f0 /\f1 PwdNotMatch\f0  are not \u226?\u128?\u148? so you\par
+\pard\plain\f0\fs20 \li720 can, e.g., require the password to \b start\b0  with an uppercase letter\par
+\pard\plain\f0\fs20 \li720 (\f1 PwdMatch("^[A-Z]")\f0 ) while QWERTZ bans are case-insensitive.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Passwords are UTF-8 internally; \f1 PwdMinLen\f0  counts bytes. For ASCII this\par
+\pard\plain\f0\fs20 \li720 makes no difference; umlauts count 2 bytes.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.7 Ties\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Weight(r1) == Weight(r2)  and both match\line
+    ->  the rule with the lower number (subkey name) wins,\line
+        warning event ADP_MSG_WEIGHT_TIE points this out. \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Weights should be technically unique \u226?\u128?\u148? 32 bits of space are plenty.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 3.8 Worked example\cf0 \par
+\par
+\pard\plain\f0\fs20 Rule set:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1140 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Rule \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Weight \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Condition (abbreviated) \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1140 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {01 \cell }\pard\plain\f0\fs20\intbl \ql {10 \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsLocatedBelow("\{g-corp\}")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1140 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {02 \cell }\pard\plain\f0\fs20\intbl \ql {20 \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsLocatedBelow("\{g-corp-it\}") AND PwdMinLen(14) AND NotLike("common")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1140 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {03 \cell }\pard\plain\f0\fs20\intbl \ql {50 \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("S-1-\u226?\u128?\u166?-512") AND PwdMinLen(20)\f0  \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Account: \f1 jdoe\f0 , DN \f1 CN=John Doe,OU=IT,OU=Corp,DC=corp,DC=local\f0 ,\par
+\pard\plain\f0\fs20 member of \f1 IT-Users\f0  (not Domain Admins).\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab Selection (account parts only):\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab 01: below Corp \u226?\u156?\u147?\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab 02: below Corp\\IT \u226?\u156?\u147?\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab 03: not a member \u226?\u156?\u151?\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab \b Winner = 02\b0  (weight 20 > 10)\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab Verdict with password \f1 Qwertz!2024\f0 :\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab \f1 PwdMinLen(14)\f0  \u226?\u134?\u146? 11 characters \u226?\u134?\u146? \b FALSE\b0  \u226?\u134?\u146? REJECT,\par
+\pard\plain\f0\fs20 \li960 event: \f1 ... rejected by rule 02: PwdMinLen(14)\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab Verdict with password \f1 Lampe-Hafen-42!\f0 :\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab length 15 \u226?\u156?\u147?, \f1 NotLike("common")\f0  \u226?\u156?\u147? (no qwertz/123/abc) \u226?\u134?\u146? \b TRUE\b0  \u226?\u134?\u146? ACCEPT\par
+\par
+\pard\plain\f0\fs20 If \f1 jdoe\f0  were also a Domain Admin, rule 03 (weight 50) would win and\par
+\pard\plain\f0\fs20 require 20 characters.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 4. DSL reference (Condition)\cf0 \par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 4.1 Grammar (EBNF)\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl expr     = and_expr , \{ "OR" , and_expr \} ;\line
+and_expr = unary , \{ "AND" , unary \} ;\line
+unary    = "NOT" , unary | primary ;\line
+primary  = "(" , expr , ")" | FUNC , "(" , ARG , ")" ;\line
+ARG      = '"' , string , '"' | number ; \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Precedence (strongest first): \f1 NOT\f0  > \f1 AND\f0  > \f1 OR\f0 . Keywords and function\par
+\pard\plain\f0\fs20 names are case-insensitive (\f1 not\f0 , \f1 And\f0 , \f1 ismemberof\f0  all work).\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 4.2 String arguments\cf0 \par
+\par
+\pard\plain\f0\fs20 Strings are enclosed in \f1 "..."\f0 . Inside the string:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx4638 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Escapes \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Meaning \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4638 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \\"\f0  \cell }\pard\plain\f0\fs20\intbl \ql {literal double quote \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4638 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \\\\\f0  \cell }\pard\plain\f0\fs20\intbl \ql {literal backslash \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4638 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {everything else (also \f1 \\d\f0 , \f1 [\f0 , \f1 \{\f0 ) \cell }\pard\plain\f0\fs20\intbl \ql {passed through unchanged \u226?\u134?\u146? goes 1:1 to the regex \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Because \f1 \\\\\f0  is a backslash, \f1 \\d\f0  can also be written \f1 \\\\d\f0  \u226?\u128?\u148? both forms\par
+\pard\plain\f0\fs20 reach the regex as \f1 \\d\f0 . Recommendation: just write \f1 \\d\f0 .\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 4.3 Functions\cf0 \par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Function \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Argument \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Context \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b TRUE when \u226?\u128?\u166? \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("<objectSID>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {SID string \cell }\pard\plain\f0\fs20\intbl \ql {account \cell }\pard\plain\f0\fs20\intbl \ql {SID is in \f1 tokenGroups\f0  (incl. nested groups and primary group) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 IsLocatedIn("<objectGUID>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {GUID string (with/without \f1 \{\}\f0 ) \b or\b0  nice name from \f1 KnownOUs\f0  \cell }\pard\plain\f0\fs20\intbl \ql {account \cell }\pard\plain\f0\fs20\intbl \ql {account is directly inside that OU \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 IsLocatedBelow("<objectGUID>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {GUID string \b or\b0  nice name from \f1 KnownOUs\f0  \cell }\pard\plain\f0\fs20\intbl \ql {account \cell }\pard\plain\f0\fs20\intbl \ql {account is in the OU or any subtree below \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("<regex>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {regex \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {regex is found in the password \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdNotMatch("<regex>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {regex \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {regex is \b not\b0  found \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdMinLen(<n>)\f0  \cell }\pard\plain\f0\fs20\intbl \ql {number \u226?\u137?\u164? 65535 \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {UTF-8 length \u226?\u137?\u165? n \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 NotLike("<group>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {pattern group \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {none of the group\u8216?s patterns occurs\u8217? \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("account")\f0  / \f1 NameNotIn("fullname")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {subject \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {password does not contain the account/display name (names < 3 characters are ignored) \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 4.4 NameNotIn in detail\cf0 \par
+\par
+\pard\plain\f0\fs20 \f1 "account"\f0  and \f1 "fullname"\f0  are \b fixed keywords\b0  (subject selectors), not\par
+\pard\plain\f0\fs20 placeholders. They choose \i which\i0  name of the account currently being\par
+\pard\plain\f0\fs20 checked is tested against the password. Both names arrive with the password\par
+\pard\plain\f0\fs20 in the LSASS callback and travel with it to the service:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1849 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx10318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Keyword \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Value used \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Example \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1849 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx10318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 "account"\f0  \cell }\pard\plain\f0\fs20\intbl \ql {the \b sAMAccountName\b0  (\f1 AccountName\f0  from the LSASS callback) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 jdoe\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1849 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx10318 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 "fullname"\f0  \cell }\pard\plain\f0\fs20\intbl \ql {the \b display name\b0  (\f1 FullName\f0  from the LSASS callback) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 John Doe\f0  \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Evaluation of \f1 NameNotIn(<subject>)\f0 :\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab if the subject is \f1 "fullname"\f0  (case-insensitive) \u226?\u134?\u146? use the display\par
+\pard\plain\f0\fs20 \li720 name, otherwise \u226?\u134?\u146? the account name\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab if that name is \b shorter than 3 characters\b0  \u226?\u134?\u146? the check is skipped,\par
+\pard\plain\f0\fs20 \li720 predicate = TRUE (short names like \f1 li\f0  or \f1 bo\f0  would occur in almost\par
+\pard\plain\f0\fs20 \li720 any password)\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab if the password contains the name as a \b case-insensitive substring\b0  \u226?\u134?\u146?\par
+\pard\plain\f0\fs20 \li720 predicate = FALSE \u226?\u134?\u146? reject; the event names \f1 NameNotIn(account)\f0  resp.\par
+\pard\plain\f0\fs20 \li720 \f1 NameNotIn(fullname)\f0 \par
+\par
+\pard\plain\f0\fs20 Examples (account \f1 jdoe\f0 , display name \f1 John Doe\f0 ):\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2492 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx6399 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Password \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b \f1 NameNotIn("account")\f0  \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b \f1 NameNotIn("fullname")\f0  \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2492 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6399 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 Blue!Tiger42\f0  \cell }\pard\plain\f0\fs20\intbl \ql {TRUE \u226?\u156?\u147? \cell }\pard\plain\f0\fs20\intbl \ql {TRUE \u226?\u156?\u147? \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2492 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6399 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 JdoeSommer1!\f0  \cell }\pard\plain\f0\fs20\intbl \ql {\b FALSE\b0  (contains \f1 jdoe\f0 ) \cell }\pard\plain\f0\fs20\intbl \ql {TRUE (does not contain \f1 john doe\f0 ) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2492 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6399 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 JohnDoe2024!\f0  \cell }\pard\plain\f0\fs20\intbl \ql {TRUE (no \f1 jdoe\f0  inside!) \cell }\pard\plain\f0\fs20\intbl \ql {\b FALSE\b0  (contains \f1 john doe\f0 ) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2492 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6399 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 John Doe2024!\f0  \cell }\pard\plain\f0\fs20\intbl \ql {TRUE \cell }\pard\plain\f0\fs20\intbl \ql {\b FALSE\b0  (with the space) \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Three subtleties worth knowing:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \b Case does not matter\b0 : \f1 JDOE\f0 , \f1 Jdoe\f0 , \f1 jDoE\f0  are all caught.\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab \b \f1 fullname\f0  and spaces\b0 : \f1 JohnDoe\f0  (without the space) is \b not\b0 \par
+\pard\plain\f0\fs20 \li720 caught by \f1 NameNotIn("fullname")\f0 , because the name is searched\par
+\pard\plain\f0\fs20 \li720 literally with the space. Admins therefore typically combine both:\par
+\pard\plain\f0\fs20 \li720 \f1 NameNotIn("account") AND NameNotIn("fullname")\f0  \u226?\u128?\u148? exactly what the\par
+\pard\plain\f0\fs20 \li720 policy macros \f1 ForbidAccountName\f0  + \f1 ForbidFullName\f0  produce.\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab \b Wrong argument falls back to \f1 account\f0 \b0 : a typo like\par
+\pard\plain\f0\fs20 \li720 \f1 NameNotIn("accont")\f0  silently checks the account name (because it is\par
+\pard\plain\f0\fs20 \li720 \u226?\u137?\u160? \u8220?fullname\u8221?). No error is logged \u226?\u128?\u148? check the spelling if in doubt.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 4.5 Well-known group aliases (IsMemberOf)\cf0 \par
+\par
+\pard\plain\f0\fs20 \f1 IsMemberOf\f0  accepts \b three\b0  argument forms:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab a full SID string (as before) \u226?\u128?\u148? \f1 IsMemberOf("S-1-5-21-\u226?\u128?\u166?-512")\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab a \b well-known group alias\b0  \u226?\u128?\u148? \f1 IsMemberOf("Domain Admins")\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab anything else \u226?\u134?\u146? parse error: the rule is skipped and a warning event is\par
+\pard\plain\f0\fs20 \li720 written (typos stay visible)\par
+\par
+\pard\plain\f0\fs20 Aliases are managed in the registry:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\KnownGroups\line
+    "<nice name>" = REG_SZ "<RID or full SID>"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 The service \b seeds\b0  the list at every startup (existing values are never\par
+\pard\plain\f0\fs20 overwritten \u226?\u128?\u148? admin changes survive):\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Nice name \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Value \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Domain Admins \cell }\pard\plain\f0\fs20\intbl \ql {\f1 512\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Domain Users \cell }\pard\plain\f0\fs20\intbl \ql {\f1 513\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Domain Guests \cell }\pard\plain\f0\fs20\intbl \ql {\f1 514\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Domain Computers \cell }\pard\plain\f0\fs20\intbl \ql {\f1 515\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Domain Controllers \cell }\pard\plain\f0\fs20\intbl \ql {\f1 516\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Schema Admins \cell }\pard\plain\f0\fs20\intbl \ql {\f1 518\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Enterprise Admins \cell }\pard\plain\f0\fs20\intbl \ql {\f1 519\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Group Policy Creator Owners \cell }\pard\plain\f0\fs20\intbl \ql {\f1 520\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Read-Only Domain Controllers \cell }\pard\plain\f0\fs20\intbl \ql {\f1 521\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Administrators \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-544\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Users \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-545\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Guests \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-546\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Account Operators \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-548\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Server Operators \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-549\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Print Operators \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-550\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8019 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Backup Operators \cell }\pard\plain\f0\fs20\intbl \ql {\f1 S-1-5-32-551\f0  \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Resolution rules:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab value is \b digits only\b0  \u226?\u134?\u146? it is a RID: the service composes\par
+\pard\plain\f0\fs20 \li720 \f1 S-1-5-21-<domain>-<RID>\f0 . The domain SID prefix is determined \b once at\b0 \par
+\pard\plain\f0\fs20 \li720 service startup\b  (\f1 LsaQueryInformationPolicy\f0 , cached in RAM) and written\b0 \par
+\pard\plain\f0\fs20 \li720 to \f1 Cache\\DomainSid\f0  for reference \u226?\u128?\u148? no extra AD query per check.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab value is an \b \f1 S-1-\u226?\u128?\u166?\f0  SID\b0  \u226?\u134?\u146? used directly. This supports groups from\par
+\pard\plain\f0\fs20 \li720 trusted domains or other trees: enter their full SID under any nice name.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab the list is re-read \b live\b0 : registry changes take effect without a\par
+\pard\plain\f0\fs20 \li720 service restart (the rules are re-parsed; an info event names the new\par
+\pard\plain\f0\fs20 \li720 entry count).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab BUILTIN groups (S-1-5-32-\u226?\u128?\u166?) are fixed on every system \u226?\u128?\u148? they are seeded\par
+\pard\plain\f0\fs20 \li720 as full SIDs and need no domain prefix.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Aliases are resolved once when the rule is loaded (binary SID stored with\par
+\pard\plain\f0\fs20 \li720 the rule) \u226?\u128?\u148? no per-check cost. Renaming the group in AD does not matter;\par
+\pard\plain\f0\fs20 \li720 matching stays SID-based.\par
+\par
+\pard\plain\f0\fs20 Example (no full SIDs needed in rules anymore):\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl [HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules ]\line
+"Condition"="IsMemberOf("Domain Admins") OR IsMemberOf("Enterprise Admins")"\line
+"Weight"=dword:00000032\line
+"Policy"="admin"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Test:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness eval "IsMemberOf("Domain Admins")" --groups S-1-5-21-100-200-300-512 --domain S-1-5-21-100-200-300 --pwd x \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Rules \b without\b0  a \f1 Condition\f0  value are catch-alls (match every account) \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 useful as an explicit default rule with its own weight.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 4.6 Known OU names (IsLocatedIn / IsLocatedBelow)\cf0 \par
+\par
+\pard\plain\f0\fs20 \f1 IsLocatedIn\f0  and \f1 IsLocatedBelow\f0  accept \b two\b0  argument forms:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab a \b GUID string\b0  (with/without \f1 \{\}\f0 ) \u226?\u128?\u148? \f1 IsLocatedBelow("\{11111111-\u226?\u128?\u166?\}")\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab a \b nice name from \f1 KnownOUs\f0 \b0  \u226?\u128?\u148? \f1 IsLocatedBelow("IT")\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab anything else \u226?\u134?\u146? parse error: the rule is skipped and a warning event is\par
+\pard\plain\f0\fs20 \li720 written (typos stay visible)\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\KnownOUs\line
+    "<nice name>" = REG_SZ "<objectGUID>"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 The name is resolved to the GUID \b once at rule load time\b0  (like group\par
+\pard\plain\f0\fs20 aliases). The GUID\u226?\u134?\u146?DN lookup then runs as usual via the cache / LDAP\par
+\pard\plain\f0\fs20 \f1 <GUID=\u226?\u128?\u166?>\f0  (section 3.5). The list is re-read live; a change re-parses the\par
+\pard\plain\f0\fs20 rules so newly added names are picked up without a restart.\par
+\par
+\pard\plain\f0\fs20 Example:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl [HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\KnownOUs]\line
+"IT"="\{a1b2c3d4-0000-0000-0000-000000000002\}"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\02]\line
+"Condition"="IsLocatedBelow(\\"IT\\") AND PwdMinLen(14)"\line
+"Weight"=dword:00000014\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Test (the harness needs both mapping steps):\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness eval "IsLocatedBelow(\\"IT\\")" --dn "CN=x,OU=IT,OU=Corp,DC=corp,DC=local" --pwd x\line
+    --oumap "IT=\{a1b2c3d4-0000-0000-0000-000000000002\}"\line
+    --guidmap "\{a1b2c3d4-0000-0000-0000-000000000002\}=OU=IT,OU=Corp,DC=corp,DC=local" \cell \row}
+\pard \par
+\pard\plain\f0\fs20 In the GUI the \b KnownOU\b0  tab manages these entries; the \b Add\b0  button\par
+\pard\plain\f0\fs20 opens an AD tree browser (OUs and containers with their icons) and inserts\par
+\pard\plain\f0\fs20 the selected object with its objectGUID. If a nice name already exists, a\par
+\pard\plain\f0\fs20 unique \f1 -1\f0 /\f1 -2\f0  suffix is appended; if the GUID is already present, the\par
+\pard\plain\f0\fs20 existing entry is selected instead of duplicating it.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 5. Regex reference\cf0 \par
+\par
+\pard\plain\f0\fs20 The engine works on \b Unicode code points\b0  (the password is UTF-8 decoded),\par
+\pard\plain\f0\fs20 not on bytes \u226?\u128?\u148? \f1 [\u195?\u132?\u195?\u150?\u195?\u156?]\f0  works.\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Element \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Meaning \b0  \cell }\pard\plain\f0\fs20\intbl {\b  \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 x\f0  \cell }\pard\plain\f0\fs20\intbl \ql {literal (including Unicode) \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 .\f0  \cell }\pard\plain\f0\fs20\intbl \ql {any character except newline \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 [abc]\f0 , \f1 [a-z0-9]\f0  \cell }\pard\plain\f0\fs20\intbl \ql {character class, ranges allowed \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 [^\u226?\u128?\u166?]\f0  \cell }\pard\plain\f0\fs20\intbl \ql {negated class \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ^\f0 , \f1 $\f0  \cell }\pard\plain\f0\fs20\intbl \ql {start/end of the password (anchors) \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 *\f0 , \f1 +\f0 , \f1 ?\f0  \cell }\pard\plain\f0\fs20\intbl \ql {0+, 1+, 0/1 repetitions (greedy) \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \{m\}\f0 , \f1 \{m,n\}\f0 , \f1 \{m,\}\f0  \cell }\pard\plain\f0\fs20\intbl \ql {exactly m, m\u226?\u128?\u166?n, at least m (max. 4096) \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {` \cell }\pard\plain\f0\fs20\intbl \ql {\f1 , \f0 ()` \cell }\pard\plain\f0\fs20\intbl {alternation, grouping \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \\d \\D \\w \\W \\s \\S\f0  \cell }\pard\plain\f0\fs20\intbl \ql {digit / word character / whitespace (+ negation) \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \\n \\r \\t\f0  \cell }\pard\plain\f0\fs20\intbl \ql {control characters \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \\xHH\f0 , \f1 \\uHHHH\f0  \cell }\pard\plain\f0\fs20\intbl \ql {byte / code point hexadecimal \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2521 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx8852 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 \\.\f0  \f1 \\(\f0  \u226?\u128?\u166? \cell }\pard\plain\f0\fs20\intbl \ql {escape any metacharacter \cell }\pard\plain\f0\fs20\intbl { \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 \b Important properties:\b0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Substring semantics\b0 : \f1 rex_search\f0  finds patterns anywhere in the\par
+\pard\plain\f0\fs20 \li720 password. \f1 PwdMatch("[0-9]")\f0  = \u8220?contains a digit somewhere\u8221?. \f1 ^\u226?\u128?\u166?$\f0  makes\par
+\pard\plain\f0\fs20 \li720 exact whole-password matches.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Case sensitivity\b0 : only \f1 NotLike\f0  matches case-insensitively.\par
+\pard\plain\f0\fs20 \li720 \f1 PwdMatch("[A-Z]")\f0  really requires an uppercase letter.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Not supported\b0  (by design): backreferences (\f1 \\1\f0 ), lookahead/lookbehind,\par
+\pard\plain\f0\fs20 \li720 lazy quantifiers (\f1 *?\f0 ), \f1 \{n,m\}\f0  above 4096. To ban \u8220?three identical\u8221?\par
+\pard\plain\f0\fs20 \li720 characters\u8220?, list common runs in \f1 NotLike\f0  (S8) instead \u226?\u128?\u148? a generic\u8221?\par
+\pard\plain\f0\fs20 \li720 \f1 (.)\\1\{2\}\f0  cannot be expressed without backreferences.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 6. Scenarios\cf0 \par
+\par
+\pard\plain\f0\fs20 All blocks use the \b regedit export format\b0  (`Windows Registry Editor\par
+\pard\plain\f0\fs20 Version 5.00\f1 ). To apply: save the text as a \f0 .reg` file and double-click\par
+\pard\plain\f0\fs20 (writes to HKLM for real!) or set the values line by line via \f1 reg add\f0 .\par
+\par
+\pard\plain\f0\fs20 \b Mind the double escaping layer:\b0  in \f1 .reg\f0  files, \f1 \\"\f0  is a double quote\par
+\pard\plain\f0\fs20 and \f1 \\\\\f0  is a backslash \i inside the registry value\i0 . A DSL string containing\par
+\pard\plain\f0\fs20 a regex backslash is therefore escaped twice:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl DSL:     PwdMatch("\\d\{3\}")          (backslash before d)\line
+.reg:    "PwdMatch(\\"\\\\d\{3\}\\")"     (backslash doubled, quotes escaped) \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Placeholders in the examples: \f1 \{g-\u226?\u128?\u166?\}\f0  stands for a real objectGUID,\par
+\pard\plain\f0\fs20 \f1 S-1-\u226?\u128?\u166?\f0  for a real objectSID \u226?\u128?\u148? Appendix A shows how to obtain them.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S1 \u226?\u128?\u148? Base configuration of the service\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc]\line
+"MaxClients"=dword:00000020\line
+"ConnectTimeoutMs"=dword:000003e8\line
+"IoTimeoutMs"=dword:000007d0\line
+"CacheRefreshSec"=dword:00000384\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 MaxClients=32, ConnectTimeoutMs=1000, IoTimeoutMs=2000, CacheRefreshSec=900 \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 all defaults, set explicitly as documentation. On heavily loaded DCs raise\par
+\pard\plain\f0\fs20 \f1 MaxClients\f0 ; in a trusted infrastructure lower \f1 IoTimeoutMs\f0  so password\par
+\pard\plain\f0\fs20 changes do not block for long.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S2 \u226?\u128?\u148? Standard users of an OU with policy macros\cf0 \par
+\par
+\pard\plain\f0\fs20 Everyone in the tree \f1 OU=Users,OU=Corp,\u226?\u128?\u166?\f0  gets: 12 characters,\par
+\pard\plain\f0\fs20 upper+lower+digit.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\01]\line
+"Condition"="IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\")"\line
+"Weight"=dword:0000000a\line
+"Policy"="standard"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Policies\\standard]\line
+"MinLength"=dword:0000000c\line
+"RequireUpper"=dword:00000001\line
+"RequireLower"=dword:00000001\line
+"RequireDigit"=dword:00000001\line
+"ForbidAccountName"=dword:00000001\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 11111111-\u226?\u128?\u166?\f0  = objectGUID of the OU \f1 OU=Users,OU=Corp,DC=corp,DC=local\f0 .\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Effective condition after macro expansion:\par
+\pard\plain\f0\fs20 \li720 \f1 IsLocatedBelow(\u226?\u128?\u166?) AND PwdMinLen(12) AND PwdMatch("[A-Z]") AND PwdMatch("[a-z]") AND PwdMatch("[0-9]") AND NameNotIn("account")\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 HeinBl\u195?\u182?d123\f0  (12) \u226?\u156?\u147? \u226?\u128?\u148? \f1 heinbloed123\f0  \u226?\u156?\u151? (no uppercase),\par
+\pard\plain\f0\fs20 \li720 \f1 jdoePasswort1\f0  \u226?\u156?\u151? (contains the account name).\par
+\par
+\pard\plain\f0\fs20 Test:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness eval "IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\") AND PwdMinLen(12) AND PwdMatch(\\"[A-Z]\\")" --dn "CN=x,OU=Users,OU=Corp,DC=corp,DC=local" --pwd "HeinBloed123" --guidmap "\{11111111-1111-1111-1111-111111111111\}=OU=Users,OU=Corp,DC=corp,DC=local" \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S3 \u226?\u128?\u148? Administrators via objectSID (stricter)\cf0 \par
+\par
+\pard\plain\f0\fs20 Group predicates are SID-based \u226?\u128?\u148? renaming/moving the group does not matter,\par
+\pard\plain\f0\fs20 nested membership counts.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\02]\line
+"Condition"="IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-512\\") OR IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-519\\")"\line
+"Weight"=dword:00000032\line
+"Policy"="admin"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Policies\\admin]\line
+"MinLength"=dword:00000014\line
+"RequireUpper"=dword:00000001\line
+"RequireLower"=dword:00000001\line
+"RequireDigit"=dword:00000001\line
+"RequireSpecial"=dword:00000001\line
+"ForbidAccountName"=dword:00000001\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 -512\f0  = Domain Admins, \f1 -519\f0  = Enterprise Admins (well-known RIDs).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Weight 50 >> 10: admins \u8220?overtake\u8221? any OU rule (S2), even if they sit in\par
+\pard\plain\f0\fs20 \li720 the same OU.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S4 \u226?\u128?\u148? Service accounts: long, no spaces, no name parts\cf0 \par
+\par
+\pard\plain\f0\fs20 Service accounts often live in their own OU and feed legacy systems \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 therefore a long passphrase but without spaces and without characters some\par
+\pard\plain\f0\fs20 systems dislike.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\03]\line
+"Condition"="IsLocatedBelow(\\"\{22222222-2222-2222-2222-222222222222\}\\") AND PwdMinLen(24) AND PwdNotMatch(\\" \\") AND PwdNotMatch(\\"[\\\\\\"';]\\")"\line
+"Weight"=dword:0000001e\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 PwdNotMatch(" ")\f0  bans spaces (word splitting in old tools).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 PwdNotMatch("[\\"';]")\f0  bans \f1 "\f0  \f1 '\f0  \f1 ;\f0  \u226?\u128?\u148? common injection sources in\par
+\pard\plain\f0\fs20 \li720 connection strings. Mind the double escaping: \f1 \\"\f0  in the DSL string\par
+\pard\plain\f0\fs20 \li720 becomes \f1 \\\\\\"\f0  in the \f1 .reg\f0  line.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Weight 30: stronger than the standard OU rule, weaker than admins.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S5 \u226?\u128?\u148? \f1 IsLocatedIn\f0  vs \f1 IsLocatedBelow\f0  compared\cf0 \par
+\par
+\pard\plain\f0\fs20 Task: everyone under \f1 Corp\f0  needs 12 characters, but accounts \b directly\b0 \par
+\pard\plain\f0\fs20 in \f1 OU=Corp\\Special\f0  additionally need a special character.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\04]\line
+"Condition"="IsLocatedBelow(\\"\{33333333-3333-3333-3333-333333333333\}\\")"\line
+"Weight"=dword:0000000a\line
+"Policy"="standard"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\05]\line
+"Condition"="IsLocatedIn(\\"\{44444444-4444-4444-4444-444444444444\}\\") AND PwdMatch(\\"[^A-Za-z0-9]\\")"\line
+"Weight"=dword:00000014\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Account in \f1 OU=Special,OU=Corp,\u226?\u128?\u166?\f0 : rule 05 wins (weight 20) and requires\par
+\pard\plain\f0\fs20 \li720 the special character \u226?\u128?\u148? but the 12 characters from rule 04 \b no longer\b0 \par
+\pard\plain\f0\fs20 \li720 apply\b ! Only the winner rule counts. If you want \u8220?both\u8221?, inherit in the\b0 \par
+\pard\plain\f0\fs20 \li720 winner:\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Variant with inheritance:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl [HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\05]\line
+"Condition"="IsLocatedIn(\\"\{44444444-4444-4444-4444-444444444444\}\\") AND PwdMinLen(12) AND PwdMatch(\\"[^A-Za-z0-9]\\")"\line
+"Weight"=dword:00000014\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b Rule of thumb:\b0  only the winner rule counts. Sub-OU rules must repeat all\par
+\pard\plain\f0\fs20 requirements or reference them via \f1 Policy\f0 .\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S6 \u226?\u128?\u148? Exclusion via \f1 NOT\f0 : exempt an old OU\cf0 \par
+\par
+\pard\plain\f0\fs20 \u8220?All users of the domain, but whoever sits in \f1 OU=Deprecated\f0  is not\u8221?\par
+\pard\plain\f0\fs20 subject to us (stock AD applies there).\u8220?\u8221?\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\06]\line
+"Condition"="NOT IsLocatedBelow(\\"\{55555555-5555-5555-5555-555555555555\}\\")"\line
+"Weight"=dword:00000001\line
+"Policy"="standard"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Weight 1 = deliberately low: every specialized rule (admins, service\u226?\u128?\u166?)\par
+\pard\plain\f0\fs20 \li720 wins over it.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Accounts in \f1 OU=Deprecated\f0  do not match the rule \u226?\u134?\u146? Winner = \u226?\u136?\u133? \u226?\u134?\u146? ACCEPT,\par
+\pard\plain\f0\fs20 \li720 stock AD.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S7 \u226?\u128?\u148? OR groups: Tier-0 including break-glass accounts\cf0 \par
+\par
+\pard\plain\f0\fs20 Two groups (Tier-0 admins + a separate break-glass account group) get the\par
+\pard\plain\f0\fs20 sharpest policy.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\07]\line
+"Condition"="(IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-525\\") OR IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-1150\\")) AND PwdMinLen(25) AND NotLike(\\"common\\") AND NotLike(\\"company\\")"\line
+"Weight"=dword:00000064\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Parentheses are mandatory: \f1 AND\f0  binds stronger than \f1 OR\f0 .\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Weight 100 = highest tier in this example.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab 25 characters + complete blacklist \u226?\u128?\u148? for accounts that otherwise work via\par
+\pard\plain\f0\fs20 \li720 MFA/smartcard and whose password only serves emergencies.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S8 \u226?\u128?\u148? Keyboard walks and digit sequences (NotLike group \u8220?common\u8221?)\cf0 \par
+\par
+\pard\plain\f0\fs20 NIST 800-63B \u194?\u167?5.1.1.2 requires blocklists including \u8220?repetitive or\u8221?\par
+\pard\plain\f0\fs20 sequential characters\u8220?. Our NotLike group implements that:\u8221?\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\common]\line
+"kbd-qwertz"="qwertz"\line
+"kbd-asdf"="asdfgh"\line
+"kbd-yxcv"="yxcvbn"\line
+"seq-123"="123"\line
+"seq-234"="234"\line
+"seq-345"="345"\line
+"seq-456"="456"\line
+"seq-567"="567"\line
+"seq-678"="678"\line
+"seq-789"="789"\line
+"seq-abc"="abc"\line
+"seq-bcd"="bcd"\line
+"seq-cde"="cde"\line
+"rep-aaa"="aaa"\line
+"rep-111"="111"\line
+"rep-000"="000"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Case-insensitive: \f1 QWERTZ\f0 , \f1 AbC\f0  etc. are caught as well.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 rep-aaa\f0 =\u8220?aaa\u8221? catches \f1 aaa\f0  and also \f1 Aaaabc\f0 ? Yes \u226?\u128?\u148? substring search.\par
+\pard\plain\f0\fs20 \li720 If you only mean \u8220?3 identical characters in a row\u8221?, list the common\par
+\pard\plain\f0\fs20 \li720 candidates (aaa, bbb, \u226?\u128?\u166?) individually; a generic \f1 (.)\\1\{2\}\f0  cannot be\par
+\pard\plain\f0\fs20 \li720 expressed without backreferences (section 5).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Usage: \f1 \u226?\u128?\u166? AND NotLike("common")\f0  in the target rule (see S12/S14).\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S9 \u226?\u128?\u148? Year numbers and seasons\cf0 \par
+\par
+\pard\plain\f0\fs20 Classic: \f1 Sommer2024!\f0 , \f1 Firma2025#\f0 . Ban year numbers and vocabulary via\par
+\pard\plain\f0\fs20 regex resp. NotLike.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\08]\line
+"Condition"="IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\") AND PwdNotMatch(\\"(19|20)[0-9]\{2\}\\") AND NotLike(\\"seasons\\")"\line
+"Weight"=dword:0000000a\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\seasons]\line
+"w1"="fruehling"\line
+"w2"="sommer"\line
+"w3"="herbst"\line
+"w4"="winter"\line
+"w5"="weihnacht"\line
+"w6"="ostern"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 (19|20)[0-9]\{2\}\f0  = a four-digit year 1900\u226?\u128?\u147?2099 anywhere in the password.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 NotLike("seasons")\f0  is case-insensitive \u226?\u134?\u146? \f1 SOMMER2024!\f0  fails twice:\par
+\pard\plain\f0\fs20 \li720 year regex (case-agnostic) and season (ci).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Limitation: year numbers are banned, but \f1 4321!\f0 -style runs are not \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 \li720 that is S8\u8216?s job.\u8217?\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S10 \u226?\u128?\u148? Company context (NIST: \u8220?context-specific words\u8221?)\cf0 \par
+\par
+\pard\plain\f0\fs20 Company name, products, locations \u226?\u128?\u148? the classic \f1 MusterGmbH2024!\f0 :\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\company]\line
+"firma"="mustergmbh"\line
+"firma2"="muster ag"\line
+"prod1"="erpsuite"\line
+"prod2"="intranet"\line
+"stadt"="musterstadt"\line
+"domain"="corp.local"\line
+ \cell \row}
+\pard \par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl [HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\09]\line
+"Condition"="IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\") AND NotLike(\\"company\\") AND NotLike(\\"common\\")"\line
+"Weight"=dword:0000000a\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab A space inside a pattern (\f1 muster ag\f0 ) is fine \u226?\u128?\u148? the regex matches against\par
+\pard\plain\f0\fs20 \li720 the UTF-8-encoded password.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Your own domain as a pattern: \f1 CORP.LOCAL\f0  combos die instantly.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S11 \u226?\u128?\u148? NIST style: minimal rule without character classes\cf0 \par
+\par
+\pard\plain\f0\fs20 NIST 800-63B recommends: minimum length (8+, better more), blocklist,\par
+\pard\plain\f0\fs20 \b no\b0  composition rules. Implementation:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\10]\line
+"Condition"="IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\") AND PwdMinLen(14) AND NotLike(\\"common\\") AND NotLike(\\"company\\")"\line
+"Weight"=dword:0000000a\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab No \f1 RequireUpper/Lower/Digit/Special\f0  \u226?\u128?\u148? length + blocklist instead.\par
+\pard\plain\f0\fs20 \li720 Passphrases like \f1 blue-rabbit-drinks-coffee\f0  are explicitly welcome.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab For organizations sharing this philosophy this is the lowest-maintenance\par
+\pard\plain\f0\fs20 \li720 rule. It contradicts classic compliance checklists (ISO/GDPR audits often\par
+\pard\plain\f0\fs20 \li720 demand classes) \u226?\u128?\u148? hence S2 alongside as the \u8220?classic\u8221? variant.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S12 \u226?\u128?\u148? Anti-\u8220?Password1!\u8221? patterns\cf0 \par
+\par
+\pard\plain\f0\fs20 The notorious \f1 Password1!\f0  / \f1 Sommer2024!\f0  pattern: word + digits + \f1 !\f0 .\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\11]\line
+"Condition"="IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\") AND PwdNotMatch(\\"[a-zA-Z]+[0-9]+[^0-9A-Za-z]\\") AND PwdMinLen(12)"\line
+"Weight"=dword:0000000a\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Regex \f1 [a-zA-Z]+[0-9]+[^0-9A-Za-z]\f0  = \u8220?a letter run, then digits, then\u8221?\par
+\pard\plain\f0\fs20 \li720 exactly one non-alphanumeric\u8220? \u226?\u128?\u148? the ending of \f1 Passwort1!\f0  satisfies it.\u8221?\par
+\pard\plain\f0\fs20 \li720 \f1 Lampe-Hafen-42!\f0  does too \u226?\u128?\u148? false positives possible! So use it only as\par
+\pard\plain\f0\fs20 \li720 an \b additional\b0  predicate next to length/blocklist, never alone.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab More ruthlessly effective is the NotLike variant:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl [HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\weakroot]\line
+"root1"="passwort"\line
+"root2"="password"\line
+"root3"="p@sswort"\line
+"root4"="geheim"\line
+"root5"="123456"\line
+"root6"="q1w2e3"\line
+"root7"="1q2w3e"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 (then \f1 \u226?\u128?\u166? AND NotLike("weakroot") AND NotLike("common")\f0 ).\par
+\par
+\pard\plain\f0\fs20 \b Honest limitation:\b0  comparing against the \b old\b0  password (\u8220?only the\u8221?\par
+\pard\plain\f0\fs20 last character changed\u8220?) is impossible \u226?\u128?\u148? the old password never reaches the\u8221?\par
+\pard\plain\f0\fs20 service. Increment patterns like \f1 Sommer2023!\f0 \u226?\u134?\u146?\f1 Sommer2024!\f0  are caught via\par
+\pard\plain\f0\fs20 S9 (year numbers) or S10 (vocabulary).\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S13 \u226?\u128?\u148? Passphrase friendly\cf0 \par
+\par
+\pard\plain\f0\fs20 Allow and actively encourage long passphrases: 16+ characters, no class\par
+\pard\plain\f0\fs20 requirements, only name and blocklist.\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\12]\line
+"Condition"="IsLocatedBelow(\\"\{11111111-1111-1111-1111-111111111111\}\\") AND PwdMinLen(16) AND NotLike(\\"common\\") AND NameNotIn(\\"fullname\\")"\line
+"Weight"=dword:0000000a\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Spaces and Unicode are allowed out of the box (UTF-16 from AD, UTF-8\par
+\pard\plain\f0\fs20 \li720 internally) \u226?\u128?\u148? \f1 Pferd trinkt Kaffee im B\u195?\u188?ro!\f0  (31 characters) is a strong,\par
+\pard\plain\f0\fs20 \li720 memorable password.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 NameNotIn("fullname")\f0  prevents \f1 JohnDoe\u226?\u128?\u166?\f0  combinations with the display\par
+\pard\plain\f0\fs20 \li720 name.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Watch AD-side \f1 MaximumPasswordAge\f0 /history so passphrases are not punished\par
+\pard\plain\f0\fs20 \li720 disproportionately (NIST recommends: rotation only on evidence of\par
+\pard\plain\f0\fs20 \li720 compromise).\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S14 \u226?\u128?\u148? Complete example \u8220?Muster GmbH\u8221? (ready to import)\cf0 \par
+\par
+\pard\plain\f0\fs20 A complete, consistent rule set: base config, three policies, four rules,\par
+\pard\plain\f0\fs20 three pattern groups. GUIDs/SIDs are placeholders (Appendix A).\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc]\line
+"MaxClients"=dword:00000020\line
+"ConnectTimeoutMs"=dword:000003e8\line
+"IoTimeoutMs"=dword:000007d0\line
+"CacheRefreshSec"=dword:00000384\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\01]\line
+"Condition"="NOT IsLocatedBelow(\\"\{66666666-6666-6666-6666-666666666666\}\\")"\line
+"Weight"=dword:0000000a\line
+"Policy"="standard"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\02]\line
+"Condition"="IsLocatedBelow(\\"\{22222222-2222-2222-2222-222222222222\}\\") AND PwdMinLen(24) AND PwdNotMatch(\\" \\") AND NotLike(\\"common\\")"\line
+"Weight"=dword:0000001e\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\03]\line
+"Condition"="IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-512\\") AND PwdMinLen(20) AND NotLike(\\"common\\") AND NotLike(\\"company\\") AND NotLike(\\"weakroot\\")"\line
+"Weight"=dword:00000050\line
+"Policy"="admin"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Rules\\04]\line
+"Condition"="NOT IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-512\\") AND NOT IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-519\\") AND PwdMinLen(14) AND NotLike(\\"common\\") AND NotLike(\\"company\\") AND NameNotIn(\\"account\\")"\line
+"Weight"=dword:00000014\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Policies\\standard]\line
+"MinLength"=dword:0000000c\line
+"RequireUpper"=dword:00000001\line
+"RequireLower"=dword:00000001\line
+"RequireDigit"=dword:00000001\line
+"ForbidAccountName"=dword:00000001\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\Policies\\admin]\line
+"MinLength"=dword:00000014\line
+"RequireUpper"=dword:00000001\line
+"RequireLower"=dword:00000001\line
+"RequireDigit"=dword:00000001\line
+"RequireSpecial"=dword:00000001\line
+"ForbidAccountName"=dword:00000001\line
+"ForbidFullName"=dword:00000001\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\common]\line
+"kbd-qwertz"="qwertz"\line
+"kbd-asdf"="asdfgh"\line
+"seq-123"="123"\line
+"seq-abc"="abc"\line
+"rep-aaa"="aaa"\line
+"rep-111"="111"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\company]\line
+"firma"="mustergmbh"\line
+"prod1"="erpsuite"\line
+"stadt"="musterstadt"\line
+\line
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\weakroot]\line
+"root1"="passwort"\line
+"root2"="password"\line
+"root3"="geheim"\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Evaluation logic of this set (max-weight principle):\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2873 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3853 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Account \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Winner \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Requirements \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2873 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3853 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Domain Admin (any OU) \cell }\pard\plain\f0\fs20\intbl \ql {03 (50) \cell }\pard\plain\f0\fs20\intbl \ql {20 chars + classes + 3 blacklists \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2873 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3853 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Service account in \f1 OU=Service\f0  (2222\u226?\u128?\u166?) \cell }\pard\plain\f0\fs20\intbl \ql {02 (30) \cell }\pard\plain\f0\fs20\intbl \ql {24 chars, no spaces, blacklist \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2873 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3853 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Normal user under \f1 Corp\f0  \cell }\pard\plain\f0\fs20\intbl \ql {04 (20) \cell }\pard\plain\f0\fs20\intbl \ql {14 chars, blacklists, no account name \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2873 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3853 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Normal user in \f1 OU=Deprecated\f0  (6666\u226?\u128?\u166?) \cell }\pard\plain\f0\fs20\intbl \ql {01 (10) \cell }\pard\plain\f0\fs20\intbl \ql {only standard policy macros; wait \u226?\u128?\u148? 01 does \b not\b0  match for Deprecated accounts (NOT). If 04 does not match either, Winner = \u226?\u136?\u133? \u226?\u134?\u146? stock AD \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Walkthrough \f1 Sonne-Mond-Sterne7\f0  (16 characters, user under Corp, no admin):\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab 01: AccountMatch \u226?\u156?\u147? (not Deprecated), winner candidate W=10\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab 02: OU=Service? \u226?\u156?\u151?\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab 03: no admin \u226?\u156?\u151?\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab 04: \u226?\u156?\u147?, W=20 \u226?\u134?\u146? \b winner\b0 \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Verdict: 14 chars \u226?\u156?\u147?, no common/company \u226?\u156?\u147?, name ok \u226?\u156?\u147? \u226?\u134?\u146? \b ACCEPT\b0 \par
+\par
+\pard\plain\f0\fs20 Walkthrough \f1 MusterGmbH1!\f0  (11 characters, user under Corp):\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Winner = 04 \u226?\u134?\u146? \f1 PwdMinLen(14)\f0  FALSE \u226?\u134?\u146? REJECT,\par
+\pard\plain\f0\fs20 \li720 event: \f1 rejected by rule 04: PwdMinLen(14)\f0  (and \f1 NotLike(company)\f0  as the\par
+\pard\plain\f0\fs20 \li720 second hurdle, if longer).\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf2\fs26 S15 \u226?\u128?\u148? Identification classes (personal / administrative / technical)\cf0 \par
+\par
+\pard\plain\f0\fs20 Ready-to-import example: \b \f1 examples/identitaetsklassen.reg\f0 \b0 . Three rule\par
+\pard\plain\f0\fs20 classes, separated by weight (technical 100 > administrative 90 > personal 10):\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Rule \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Accounts \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Requirement \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {01 (W=100) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NOT IsMemberOf("Domain Users") AND NOT IsMemberOf("Domain Admins")\f0  \u226?\u128?\u148? service accounts removed from Domain Users \cell }\pard\plain\f0\fs20\intbl \ql {Policy \f1 technical\f0 : \f1 PwdMinLen(24)\f0  + all 4 character classes \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {02 (W=90) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("Domain Admins")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {Policy \f1 administrative\f0 : \f1 PwdMinLen(16)\f0  + all 4 classes \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {03 (W=10) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("Domain Users")\f0  \u226?\u128?\u148? everyone else \cell }\pard\plain\f0\fs20\intbl \ql {either a sentence (\f1 PwdMinLen(16)\f0  + at least one space) or a word sequence of 5\u226?\u128?\u147?6 words (\f1 PwdMatch("^(\\S+ )\{4\}\\S+$")\f0  / \f1 \{5\}\f0 ), \b and\b0  any 2 of the 4 character classes \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 The \u8220?any 2 of 4\u8221? is expressed as OR over all six pairs of\par
+\pard\plain\f0\fs20 \f1 [A-Z]\f0 , \f1 [a-z]\f0 , \f1 [0-9]\f0  and the special-character class\par
+\pard\plain\f0\fs20 \f1 [&_%!#+=@~:-]\f0  (explicit list \u226?\u128?\u148? a plain \f1 [^A-Za-z0-9]\f0  would count the\par
+\pard\plain\f0\fs20 sentence\u8216?s spaces as special characters). A pure lowercase passphrase\u8217?\par
+\pard\plain\f0\fs20 deliberately fails (1 of 4).\par
+\par
+\pard\plain\f0\fs20 Identification uses the \b seeded\b0  KnownGroups aliases (\f1 Domain Admins\f0 ,\par
+\pard\plain\f0\fs20 \f1 Domain Users\f0 ) \u226?\u128?\u148? no extra configuration. To move service accounts into\par
+\pard\plain\f0\fs20 the technical class, remove them from \f1 Domain Users\f0  (their remaining\par
+\pard\plain\f0\fs20 groups don\u8216?t matter: NOT both conditions decide). Test:\u8217?\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "Das ist ein Satz!"\line
+harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "alpha beta gamma delta epsilon" \cell \row}
+\pard \par
+\pard\plain\f0\fs20 (first TRUE \u226?\u128?\u148? sentence with upper+lower+special; second FALSE \u226?\u128?\u148? 5 words but\par
+\pard\plain\f0\fs20 only 1 of 4 classes).\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 7. Security of the pipe connection\cf0 \par
+\par
+\pard\plain\f0\fs20 The LSASS filter sends passwords as plaintext over a local named pipe to the\par
+\pard\plain\f0\fs20 service. That is deliberate \u226?\u128?\u148? this chapter explains why it is secure, what\par
+\pard\plain\f0\fs20 its limits are, and which hardenings are implemented.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 7.1 How a local named pipe works\cf0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 \\\\.\\pipe\\madeByDast\\ADpassSvc\f0  is a \b kernel object\b0  in the object\par
+\pard\plain\f0\fs20 \li720 manager namespace (\f1 \\Device\\NamedPipe\\\u226?\u128?\u166?\f0 ), not a network endpoint.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \f1 WriteFile\f0  copies from the user buffer into the \b kernel buffers\b0  of the\par
+\pard\plain\f0\fs20 \li720 pipe object; \f1 ReadFile\f0  copies from there into the receiver\u8216?s buffer. No\u8217?\par
+\pard\plain\f0\fs20 \li720 TCP loopback, no socket, nothing a packet sniffer or network monitor sees.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Access control at handle open\b0 : every \f1 CreateFile\f0  on the pipe goes\par
+\pard\plain\f0\fs20 \li720 through a DACL check. Our DACL: \f1 D:(A;;FA;;;SY)(A;;FA;;;BA)\f0  \u226?\u128?\u148? only\par
+\pard\plain\f0\fs20 \li720 \f1 SYSTEM\f0  and \f1 Administrators\f0  have full access; everyone else is\par
+\pard\plain\f0\fs20 \li720 implicitly denied. The DLL fails open then (stock AD applies).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Remote access exists, same lock\b0 : named pipes are reachable over SMB\par
+\pard\plain\f0\fs20 \li720 (\f1 \\\\dc\\pipe\\madeByDast\\ADpassSvc\f0 ). On a remote connect the remote token\par
+\pard\plain\f0\fs20 \li720 is checked against the same DACL \u226?\u128?\u148? non-administrators are denied there\par
+\pard\plain\f0\fs20 \li720 too.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Instance semantics\b0 : one fresh pipe instance per password check,\par
+\pard\plain\f0\fs20 \li720 exactly one message sent, verdict read, connection closed. No data sits\par
+\pard\plain\f0\fs20 \li720 \u8220?on the wire\u8221? outside the milliseconds of the call; all buffers are\par
+\pard\plain\f0\fs20 \li720 zeroed after use.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 7.2 Threat model\cf0 \par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2139 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx4597 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx6988 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Attacker \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Can \u226?\u128?\u166? \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Result \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Assessment \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2139 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4597 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6988 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Local non-admin process \cell }\pard\plain\f0\fs20\intbl \ql {\f1 CreateFile\f0  on the pipe \cell }\pard\plain\f0\fs20\intbl \ql {\f1 ACCESS_DENIED\f0  \u226?\u134?\u146? DLL fails open (TRUE) \cell }\pard\plain\f0\fs20\intbl \ql {no access to data \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2139 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4597 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6988 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Remote non-admin (SMB) \cell }\pard\plain\f0\fs20\intbl \ql {open the pipe over the network \cell }\pard\plain\f0\fs20\intbl \ql {\f1 ACCESS_DENIED\f0  \cell }\pard\plain\f0\fs20\intbl \ql {no access \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2139 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4597 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6988 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Malicious SYSTEM/admin process \cell }\pard\plain\f0\fs20\intbl \ql {connect to the pipe and read frames; read LSASS memory \cell }\pard\plain\f0\fs20\intbl \ql {would see plaintext \b or\b0  LSASS content directly \cell }\pard\plain\f0\fs20\intbl \ql {on a DC already \u8220?game over\u8221?: the same attacker can dump LSASS, load drivers, exfiltrate the AD database \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2139 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4597 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6988 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {Kernel attacker \cell }\pard\plain\f0\fs20\intbl \ql {read everything \cell }\pard\plain\f0\fs20\intbl \ql {everything \cell }\pard\plain\f0\fs20\intbl \ql {game over, not addressable \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2139 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4597 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6988 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {Pipe squatting before service start \cell }\pard\plain\f0\fs20\intbl \ql {create a same-named pipe \cell }\pard\plain\f0\fs20\intbl \ql {DLL would write to the wrong pipe \cell }\pard\plain\f0\fs20\intbl \ql {\b defended\b0 : \f1 FILE_FLAG_FIRST_PIPE_INSTANCE\f0  in the service + server identity check in the DLL (7.3) \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 The decisive point: \b during the \f1 PasswordFilter\f0  callback the password is\b0 \par
+\pard\plain\f0\fs20 in plaintext inside LSASS anyway.\b  That is the architecture Microsoft\b0 \par
+\pard\plain\f0\fs20 designed for \i every\i0  password filter. Encrypting the pipe would only protect\par
+\pard\plain\f0\fs20 against attackers who can read kernel buffers but not LSASS \u226?\u128?\u148? a practically\par
+\pard\plain\f0\fs20 non-existent intermediate state. The DACL is the real access boundary.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 7.3 Implemented hardenings\cf0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \b Anti-squatting (service)\b0 : the first pipe instance is created with\par
+\pard\plain\f0\fs20 \li720 \f1 FILE_FLAG_FIRST_PIPE_INSTANCE\f0 . If the name already exists (impostor\par
+\pard\plain\f0\fs20 \li720 before service start), creation fails, the service refuses to bind and\par
+\pard\plain\f0\fs20 \li720 logs an error event \u226?\u128?\u148? it never sends into a foreign pipe. (The flag is\par
+\pard\plain\f0\fs20 \li720 per name and therefore only used for the first instance; afterwards the\par
+\pard\plain\f0\fs20 \li720 exclusivity of the name itself protects it.)\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab \b Server identity check (DLL)\b0 : after connecting, the DLL verifies with\par
+\pard\plain\f0\fs20 \li720 \f1 GetNamedPipeServerProcessId\f0  + \f1 QueryFullProcessImageNameW\f0  that the\par
+\pard\plain\f0\fs20 \li720 pipe server really is \f1 adpasssvc.exe\f0 . Any failure (wrong name, API\par
+\pard\plain\f0\fs20 \li720 failure, \f1 OpenProcess\f0  denied) \u226?\u134?\u146? the connection is \b closed before\b0 \par
+\pard\plain\f0\fs20 \li720 sending\b  \u226?\u134?\u146? fail-open. Testable without a DC: \f1 harness mockserver\f0 \b0 \par
+\pard\plain\f0\fs20 \li720 (impostor pipe) + \f1 harness dll \u226?\u128?\u166?\f0  \u226?\u134?\u146? the DLL must not send anything.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 7.4 Considered and rejected hardenings\cf0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Pipe encryption\b0  (AES-GCM with a session-key handshake): deliberately\par
+\pard\plain\f0\fs20 \li720 rejected \u226?\u128?\u148? see Appendix F. Main reasons: LSASS-inherent plaintext (7.2),\par
+\pard\plain\f0\fs20 \li720 DLL complexity risk, key management.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Additional proxy-side checks remain unnecessary because the DACL makes\par
+\pard\plain\f0\fs20 \li720 the access decision.\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 Appendix A: obtaining objectSID / objectGUID\cf0 \par
+\par
+\pard\plain\f0\fs20 On a management system with RSAT (\f1 ActiveDirectory\f0  module):\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Import-Module ActiveDirectory\line
+\line
+# objectSID of a group (for IsMemberOf)\line
+(Get-ADGroup "GRP-DomainAdmins").ObjectSID.Value\line
+\line
+# objectGUID of an OU (for IsLocatedIn/Below) - in registry format \{\u226?\u128?\u166?\}\line
+$g = (Get-ADOrganizationalUnit -Identity "OU=IT,OU=Corp,DC=corp,DC=local").ObjectGUID\line
+"\{$($g.ToString())\}"\line
+\line
+# objectSID of a user (for direct account rules, if ever needed)\line
+(Get-ADUser jdoe).ObjectSID.Value\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 The GUID without curly braces also works; both forms are fine in registry\par
+\pard\plain\f0\fs20 values (the comparison is case-insensitive).\par
+\par
+\pard\plain\f0\fs20 \b\cf1\fs28 Appendix B: harness cheat sheet\cf0 \par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness selftest                              all built-in tests\line
+harness rule "<condition>"                    check syntax\line
+harness regex "<pattern>" "<string>" [nocase] test the regex alone\line
+harness eval "<condition>" --dn <DN> --groups <S1,S2> --pwd <P>\line
+                          [--account A] [--fullname F]\line
+                          [--guidmap G=DN;\u226?\u128?\u166?] [--oumap name=GUID;\u226?\u128?\u166?]\line
+                          [--patterns G:rx=Name;\u226?\u128?\u166?]\line
+                          evaluate a condition against synthetic data\line
+                          (--oumap resolves KnownOU nice names at parse time,\line
+                           --guidmap resolves GUIDs to DNs at evaluation time)\line
+harness validate <account> <fullname> <pwd> [set|change]   pipe test (service running)\line
+harness dll <account> <fullname> <pwd> [set|change] [--dll P]  LSASS mock\line
+harness pipe validate <account> <fullname> <pwd> [set]     pipe test (as `validate`)\line
+harness pipe raw <preset>                      malformed frame presets:\line
+                          badmagic|badversion|badmsgtype|hugepayload|\line
+                          sum-mismatch|oddlen|shortframe|garbage|stop-badtoken\line
+                          -> expect NO-REPLY (disconnect), service stays alive\line
+harness pipe server <minlen> [delay_ms] [maxclients]\line
+                          mock ruleserver on the real pipe: REJECT if the\line
+                          password is shorter than <minlen>, else ACCEPT;\line
+                          BUSY when more than <maxclients> are in flight\line
+                          (use ADPASS_TRUST_ANY_SERVER=1 for the client)\line
+harness stop [token]                           send the stop token\line
+harness mockserver                            impostor pipe (verify DLL defense) \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Example for S14 (user account, too-short password):\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness eval "NOT IsMemberOf(\\"S-1-5-21-1004166342-1234567890-987654321-512\\") AND PwdMinLen(14) AND NotLike(\\"common\\") AND NotLike(\\"company\\")" --dn "CN=x,OU=Users,OU=Corp,DC=corp,DC=local" --pwd "MusterGmbH1!" --guidmap "\{33333333-3333-3333-3333-333333333333\}=OU=Corp,DC=corp,DC=local" --patterns "common:123=seq;company:mustergmbh=firma" \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 Appendix C: event log reference\cf0 \par
+\par
+\pard\plain\f0\fs20 Source: \f1 ADpassSvc\f0 , log: \i Application\i0 . The service registers its source\par
+\pard\plain\f0\fs20 itself at startup (EventMessageFile = service EXE).\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Event ID \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Symbol \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Type \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Format \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x40000101 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_STARTED \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {service started \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x40000102 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_STOPPED \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {service stopped \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x80000103 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_REJECT \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Password for account %1 rejected by rule %2: %3\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x80000104 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_RULE_SKIP \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Rule %1 skipped: %2\f0  (parse error, missing policy) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x80000105 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_WEIGHT_TIE \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {\f1 \u226?\u128?\u166? equal weight \u226?\u128?\u166?\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0xC0000106 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_INTERNAL \cell }\pard\plain\f0\fs20\intbl \ql {Error \cell }\pard\plain\f0\fs20\intbl \ql {internal error (e.g. LDAP/SAM) \u226?\u128?\u148? the password is accepted in that case \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x80000107 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_PATTERNS \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {regex error in patterns\\ (group + value name) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x80000108 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_CACHE \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {cache problems \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x40000109 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_KNOWNGROUPS \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Known group aliases reloaded: %1\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x4000010A \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_KNOWNOU \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Known OU mappings reloaded: %1\f0  \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 \b No event contains password content.\b0  Rejects name account, rule ID and\par
+\pard\plain\f0\fs20 the failed predicate (e.g. \f1 PwdMinLen(14)\f0 , \f1 NotLike(common/kbd-qwertz)\f0 ).\par
+\par
+\pard\plain\f0\fs20 \b\cf1\fs28 Appendix D: troubleshooting\cf0 \par
+\par
+\pard\plain\f0\fs20 \b Rule does not apply\b0  \u226?\u128?\u148? checklist:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \f1 harness rule "<condition>"\f0  \u226?\u134?\u146? syntax OK? (Check the double escaping: .reg vs. DSL!)\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab Is the rule imported on \b every writable DC\b0 ? The registry does not replicate.\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab Weight really higher than competing rules? Better: check the event log\par
+\pard\plain\f0\fs20 \li720 for WEIGHT_TIE/REJECT \u226?\u128?\u148? they name the winning rule.\par
+\pard\plain\f0\fs20 \li720\fi-480 4.\tab GUID correct? Look at \f1 Cache\\Ou\\<guid>\\Dn\f0  \u226?\u128?\u148? is the expected DN there?\par
+\pard\plain\f0\fs20 \li720\fi-480 5.\tab Tokens: service accounts often land in an OU matched by a different\par
+\pard\plain\f0\fs20 \li720 Rules subkey (max-weight principle!) \u226?\u128?\u148? replicate the selection with\par
+\pard\plain\f0\fs20 \li720 \f1 harness eval\f0 .\par
+\par
+\pard\plain\f0\fs20 \b Service not answering / passwords simply accepted:\b0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \f1 sc query ADpassSvc\f0 , STARTED event present?\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab Pipe exists? \f1 [System.IO.Directory]::GetFiles("\\\\.\\pipe\\") | Select-String ADpass\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab Mock from a \b non-elevated\b0  shell \u226?\u134?\u146? pipe DACL (SYSTEM/Admins) refuses \u226?\u134?\u146?\par
+\pard\plain\f0\fs20 \li720 DLL fails open \u226?\u134?\u146? always TRUE. Test elevated!\par
+\pard\plain\f0\fs20 \li720\fi-480 4.\tab \f1 harness validate \u226?\u128?\u166?\f0  directly: shows the verdict or a transport error.\par
+\par
+\pard\plain\f0\fs20 \b LSASS does not load the DLL after reboot:\b0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \f1 dastsPwdFilter\f0  exactly like that in \f1 Notification Packages\f0  (no path, no\par
+\pard\plain\f0\fs20 \li720 \f1 .dll\f0 , REG_MULTI_SZ, do not remove existing entries!). Typical DC\par
+\pard\plain\f0\fs20 \li720 entries besides ours: \f1 rassfm\f0 , \f1 scecli\f0 , \f1 PwdFilt\f0  (Microsoft\u8216?s stock\u8217?\par
+\pard\plain\f0\fs20 \li720 password filter) \u226?\u128?\u148? never touch those. The entry name must be unique\par
+\pard\plain\f0\fs20 \li720 among the DLLs in System32; a clash with a foreign DLL would overwrite\par
+\pard\plain\f0\fs20 \li720 the file on copy. Our name \f1 dastsPwdFilter\f0  is deliberately branded to\par
+\pard\plain\f0\fs20 \li720 stay unique.\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab Architecture x64? File in \f1 C:\\Windows\\System32\f0 ?\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab Exports present? \f1 dumpbin /EXPORTS dastsPwdFilter.dll\f0  or \f1 harness dll \u226?\u128?\u166?\f0 \par
+\par
+\pard\plain\f0\fs20 \b Equal-weight rules:\b0  warning event 0x80000105 \u226?\u128?\u148? assign unique weights\par
+\pard\plain\f0\fs20 (32 bits of space).\par
+\par
+\pard\plain\f0\fs20 \b\cf1\fs28 Appendix E: security model and limitations\cf0 \par
+\par
+\pard\plain\f0\fs20 The detailed pipe security analysis is in chapter 7. Additionally:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Fail-open everywhere\b0 : service down, timeout, parse error, LDAP error \u226?\u134?\u146?\par
+\pard\plain\f0\fs20 \li720 stock AD complexity. A configuration error can never lock anyone out, but\par
+\pard\plain\f0\fs20 \li720 also never make things stricter \u226?\u128?\u148? monitoring the warning events is mandatory.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Plaintext\b0 : the password travels LSASS \u226?\u134?\u146? DLL \u226?\u134?\u146? pipe (DACL: SYSTEM +\par
+\pard\plain\f0\fs20 \li720 Administrators only) \u226?\u134?\u146? RAM of the service. No disk, no network, no log.\par
+\pard\plain\f0\fs20 \li720 Buffers are zeroed.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Tokens/SIDs instead of names\b0 : rules reference objectSID/objectGUID \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 \li720 renaming and moving within the domain is harmless.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b ADMT/cross-domain\b0 : migration creates a new SID/GUID \u226?\u134?\u146? review the rules.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b New accounts\b0 : shortly after creation \f1 tokenGroups\f0  may still show only\par
+\pard\plain\f0\fs20 \li720 the default groups \u226?\u128?\u148? the first password set may yield a lower policy result.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Old password unknown\b0 : increment patterns (\u8220?just bump the year\u8221?) are\par
+\pard\plain\f0\fs20 \li720 not detectable by definition \u226?\u128?\u148? only via pattern classes (S9/S10).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Registry does not replicate\b0 : Rules/Policies/Patterns must be maintained\par
+\pard\plain\f0\fs20 \li720 on every writable DC (GPO registry preferences recommended).\par
+\par
+\pard\plain\f0\fs20 \b\cf1\fs28 Appendix F: encryption \u226?\u128?\u148? considered and rejected\cf0 \par
+\par
+\pard\plain\f0\fs20 During development, encrypting the pipe data stream was discussed.\par
+\pard\plain\f0\fs20 Decision: \b deliberately rejected\b0 . This sketch is kept in case the risk\par
+\pard\plain\f0\fs20 assessment ever changes.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 F.1 Why plaintext on the pipe is acceptable\cf0 \par
+\par
+\pard\plain\f0\fs20 Short form of chapter 7: the DACL is the access boundary; whoever can read\par
+\pard\plain\f0\fs20 the pipe can also read LSASS \u226?\u128?\u148? and the password sits in plaintext inside\par
+\pard\plain\f0\fs20 LSASS for the callback anyway. Encryption moves no boundary that anyone\par
+\pard\plain\f0\fs20 could cross without already being \u8220?game over\u8221?.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 F.2 Rejected design: key via DLL export\cf0 \par
+\par
+\pard\plain\f0\fs20 Idea: the service loads the DLL at startup and calls an export handing it a\par
+\pard\plain\f0\fs20 fresh AES key. \b Does not work on principle:\b0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab DLL globals are \b per process\b0 : the service would arm its own DLL copy \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 \li720 the copy inside LSASS stays keyless.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Every export is callable by any process that loads the DLL: an attacker\par
+\pard\plain\f0\fs20 \li720 could call \f1 SetKey\f0  with their own key before the service does (boot race)\par
+\pard\plain\f0\fs20 \li720 \u226?\u134?\u146? DoS/fail-open; or with shared memory (\f1 #pragma data_seg(".shared")\f0 ,\par
+\pard\plain\f0\fs20 \li720 which shares variables across \b all\b0  DLL instances) place the key into\par
+\pard\plain\f0\fs20 \li720 LSASS too \u226?\u128?\u148? but then \b every\b0  process loading the System32 DLL reads the\par
+\pard\plain\f0\fs20 \li720 same section \u226?\u134?\u146? key exposed.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 F.3 The correct design (if ever needed): session-key handshake\cf0 \par
+\par
+\pard\plain\f0\fs20 Uses the existing one-connection-per-check design:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl DLL (LSASS)                                Service\line
+  CreateFile (DACL)                 ->     ConnectNamedPipe\line
+  MSG_HELLO  \{protoVer\}             ->\line
+                                    <-     MSG_SESSIONKEY \{aes256-key\}  (fresh, BCryptGenRandom)\line
+  MSG_VALIDATE  payload AES-GCM     ->     (header stays plaintext for framing,\line
+  verdict AES-GCM                   <-      flag ADPASS_FLAG_ENCRYPTED, GCM tag in the frame)\line
+  Disconnect \u226?\u128?\u148? key zeroed\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab No persistent key in LSASS memory (only ms per call)\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab No new DLL export (no new callable attack surface)\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab One-time key per connection \u226?\u134?\u146? nonce reuse impossible\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Failure behavior stays fail-open; protocol version negotiated in HELLO;\par
+\pard\plain\f0\fs20 \li720 a legacy DLL produces a warning event in the service\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Config switch \f1 RequireEncryption\f0  (default on) for migration windows\par
+\par
+\pard\plain\f0\fs20 Estimated effort: \sub 150 lines DLL + \nosupersub 150 lines service + protocol v2.\par
+\pard\plain\f0\fs20 Not implemented because of F.1.\par
+\par }

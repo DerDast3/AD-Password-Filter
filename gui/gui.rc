@@ -6,6 +6,8 @@
 IDI_OU ICON "ou.ico"
 IDI_GROUP ICON "group.ico"
 
+IDR_DOKU_RTF RCDATA "doku.rtf"
+
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 #define _STR2(x) #x

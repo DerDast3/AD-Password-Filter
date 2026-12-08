@@ -254,6 +254,10 @@ reports an error and closes.
 
 ## Test tab with live AD data
 
+The GUI has a **Help** tab rendering the full DOKU.md as formatted RTF
+(embedded via `gui/doku.rtf`; regenerate after DOKU.md changes with
+`make doku-rtf` or `mdrtf.exe convert DOKU.md gui/doku.rtf`).
+
 The GUI's **Test** tab evaluates a condition against sample data. With the
 **Load from AD** button it becomes a real "what would happen to account X
 with password Y?" tool: enter a sAMAccountName, press **Load from AD** and
