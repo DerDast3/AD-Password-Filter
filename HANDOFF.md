@@ -186,7 +186,15 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     matcht zufaellig auch korrekt). Fix: tmp vor dem Durchlauf nach lo
     sortieren (Insertion-Sort); Regressionen in der rex-Batterie
     (abc/aA0/uhuUHUuhuUHU7890 -> NO-MATCH, ab! -> MATCH).
-22. **RCDATA statt Custom-Resource-Type:** `IDR_X RCDATA "file"` +
+22. **RCDATA statt Custom-Resource-Type:**23. **Statusf mit %s + char*** (DRITTES Auftreten, im Test-Tab
+    "Load from AD": "Account lookup failed for '%s'" + "AD read failed
+    ...") -> chinesische Zeichen, wenn das SAM-Konto nicht gefunden wird.
+    Beide mit widen()+%ls gefixt. **Zaun:** mingw-gcc kann wchar_t-
+    Varargs nicht typ-checken (`format(__wchar_t__,...)` ununterstuetzt)
+    - stattdessen `tools/audit_fmt.sh` (make audit): grept Statusf/
+    _snwprintf mit %s+narrow und dbg_logf/snprintf mit %ls. Bei neuen
+    Status-Meldungen ausfuehren.
+ `IDR_X RCDATA "file"` +
     `FindResourceW(..., RT_RCDATA)` - ein eigener Type-Name ("RTF") wurde
     von FindResource nicht gefunden (User-Hinweis aus der md2rtf-Session).
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —

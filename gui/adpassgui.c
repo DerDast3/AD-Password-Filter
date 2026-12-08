@@ -24,6 +24,9 @@
 #include "../common/rex.h"
 #include "../pwsvc/rules.h"
 
+#ifdef __GNUC__
+__attribute__((format(printf, 1, 0)))
+#endif
 static void dbg_logf(const char *fmt, ...);
 
 #define APP_REG_ROOT L"SOFTWARE\\madeByDast\\ADpassSvc"
@@ -2588,12 +2591,17 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 wacc[n] = 0;
             }
             if (adq_lookup_account(wacc, &sid) != 0 || !sid) {
-                Statusf(L"Account lookup failed for '%s' (LSA).", acc);
+                { wchar_t *w = widen(acc); Statusf(L"Account lookup failed for '%ls' (LSA).", w); free(w); }
                 break;
             }
             if (adq_read_account(sid, &dn, &groups, &ngroups, &display) != 0) {
                 adp_sid_free(sid);
-                Statusf(L"AD read failed for '%s' (LDAP: %s).", acc, host);
+                {
+                    wchar_t *wa = widen(acc), *wh = widen(host);
+                    Statusf(L"AD read failed for '%ls' (LDAP: %ls).", wa, wh);
+                    free(wa);
+                    free(wh);
+                }
                 break;
             }
             adp_sid_free(sid);

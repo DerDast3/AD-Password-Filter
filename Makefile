@@ -47,6 +47,9 @@ host-selftest: test/harness.c pwsvc/rules.c $(COMMON) common/sids_host.c | build
 
 test: host-selftest
 
+audit:
+	./tools/audit_fmt.sh
+
 doku-rtf: gui/doku.rtf
 
 clean:
