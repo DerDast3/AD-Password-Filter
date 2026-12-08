@@ -200,7 +200,18 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     matcht zufaellig auch korrekt). Fix: tmp vor dem Durchlauf nach lo
     sortieren (Insertion-Sort); Regressionen in der rex-Batterie
     (abc/aA0/uhuUHUuhuUHU7890 -> NO-MATCH, ab! -> MATCH).
-22. **RCDATA statt Custom-Resource-Type:**23. **Statusf mit %s + char*** (DRITTES Auftreten, im Test-Tab
+22. **RCDATA statt Custom-Resource-Type:**25. **Load-from-AD Groups-Feld Muell + Rule-01-False-Win auf
+    Member-Maschinen:** (a) in der Gruppen-Liste wurde adp_sid_free je
+    Eintrag IM Loop gerufen und DANACH adp_sid_array_free ueber alle ->
+    Double-Free, Heap korrupt, das Groups-Feld zeigte Muell. (b)
+    adq_domain_sid nutzte PolicyAccountDomainInformation - auf
+    Member-Maschinen die LOKALE SAM-Domaene (Maschinen-SID!) statt der
+    AD-Domaene -> KnownGroups-RID-Komposition ("Domain Users"=513)
+    produzierte die falsche SID -> IsMemberOf("Domain Users") FALSE ->
+    Regel 01 (NOT NOT) gewann faelschlich mit echten tokenGroups.
+    Fix: kein adp_sid_free im Loop; PolicyPrimaryDomainInformation
+    (gejointe Domaene, auf DCs identisch) in adquery UND GUI.
+23. **Statusf mit %s + char*** (DRITTES Auftreten, im Test-Tab
     "Load from AD": "Account lookup failed for '%s'" + "AD read failed
     ...") -> chinesische Zeichen, wenn das SAM-Konto nicht gefunden wird.
     Beide mit widen()+%ls gefixt. **Zaun:** mingw-gcc kann wchar_t-

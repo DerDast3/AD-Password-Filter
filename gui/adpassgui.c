@@ -751,7 +751,10 @@ static void gui_load_domain_sid(void)
         memset(&oa, 0, sizeof(oa));
         status = LsaOpenPolicy(NULL, &oa, POLICY_VIEW_LOCAL_INFORMATION, &policy);
         if (status == 0) {
-            status = LsaQueryInformationPolicy(policy, PolicyAccountDomainInformation, (PVOID *)&info);
+            /* Primary (joined) domain - Account domain would be the local
+               SAM domain on member machines (machine SID, wrong for
+               KnownGroups RID composition) */
+            status = LsaQueryInformationPolicy(policy, PolicyPrimaryDomainInformation, (PVOID *)&info);
             if (status == 0 && info && info->DomainSid) {
                 len = GetSidLengthRequired((UCHAR)(*GetSidSubAuthorityCount(info->DomainSid)));
                 if (adp_sid_from_binary((const uint8_t *)info->DomainSid, len, &g_domsid) == 0)
@@ -2652,8 +2655,10 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     if (list[0])
                         strncat(list, ", ", sizeof(list) - strlen(list) - 1);
                     strncat(list, gid, sizeof(list) - strlen(list) - 1);
-                    adp_sid_free(&groups[i]);
                 }
+                /* adp_sid_array_free frees ALL entries - no adp_sid_free in
+                   the loop above (double free corrupted the heap, the
+                   Groups field showed garbage) */
                 adp_sid_array_free(groups, ngroups);
                 set_edit_utf8(h, IDC_T_GROUPS, list);
             }

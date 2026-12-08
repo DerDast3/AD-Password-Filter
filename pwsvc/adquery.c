@@ -149,7 +149,11 @@ int adq_domain_sid(adp_sid *out)
     status = LsaOpenPolicy(NULL, &oa, POLICY_VIEW_LOCAL_INFORMATION, &policy);
     if (status != 0)
         return -1;
-    status = LsaQueryInformationPolicy(policy, PolicyAccountDomainInformation, (PVOID *)&info);
+    /* PolicyPrimaryDomainInformation returns the JOINED domain on member
+       machines and the AD domain on DCs - PolicyAccountDomainInformation
+       would return the local SAM domain (machine SID) on member machines,
+       breaking KnownGroups RID composition there */
+    status = LsaQueryInformationPolicy(policy, PolicyPrimaryDomainInformation, (PVOID *)&info);
     if (status == 0 && info && info->DomainSid) {
         len = GetSidLengthRequired((UCHAR)(*GetSidSubAuthorityCount(info->DomainSid)));
         out->bytes = (uint8_t *)malloc(len);
