@@ -186,6 +186,9 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     matcht zufaellig auch korrekt). Fix: tmp vor dem Durchlauf nach lo
     sortieren (Insertion-Sort); Regressionen in der rex-Batterie
     (abc/aA0/uhuUHUuhuUHU7890 -> NO-MATCH, ab! -> MATCH).
+22. **RCDATA statt Custom-Resource-Type:** `IDR_X RCDATA "file"` +
+    `FindResourceW(..., RT_RCDATA)` - ein eigener Type-Name ("RTF") wurde
+    von FindResource nicht gefunden (User-Hinweis aus der md2rtf-Session).
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
