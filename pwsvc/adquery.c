@@ -109,12 +109,12 @@ void adq_set_ldap_host(const char *host)
     }
 }
 
-static LDAP *adq_ldap_connect(void)
+static LDAP *adq_ldap_connect_host(const char *host)
 {
     LDAP *ld;
     LDAP_TIMEVAL tv = { 5, 0 };
 
-    ld = ldap_init((PCHAR)g_ldap_host, LDAP_PORT);
+    ld = ldap_init((PCHAR)host, LDAP_PORT);
     if (!ld)
         return NULL;
     /* ldap_connect bounds the TCP connect - bind_s alone can hang forever
@@ -125,6 +125,11 @@ static LDAP *adq_ldap_connect(void)
         return NULL;
     }
     return ld;
+}
+
+static LDAP *adq_ldap_connect(void)
+{
+    return adq_ldap_connect_host(g_ldap_host);
 }
 
 int adq_domain_sid(adp_sid *out)
@@ -259,9 +264,163 @@ out:
     return rc;
 }
 
-int adq_dn_from_guid(const char *guid_utf8, char **out_dn)
+/* RFC 4515 escaping for filter values: * ( ) \ NUL - narrow in (UTF-8),
+   wide out (converted via the util helpers so umlauts survive) */
+static void adq_ldap_escape_filter(const char *in, wchar_t *out, size_t cap)
 {
-    LDAP *ld;
+    char esc[600];
+    size_t o = 0;
+    size_t i;
+
+    for (i = 0; in[i] && o + 8 < sizeof(esc); i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '*' || c == '(' || c == ')' || c == '\\' || c == 0)
+            o += (size_t)snprintf(esc + o, sizeof(esc) - o, "\\%02x", c);
+        else
+            esc[o++] = (char)c;
+    }
+    esc[o] = 0;
+    {
+        uint16_t *w = NULL;
+        size_t n = 0;
+        if (adp_utf8_to_utf16(esc, o, &w, &n) == 0 && w) {
+            size_t m = n < cap - 1 ? n : cap - 1;
+            memcpy(out, w, m * sizeof(wchar_t));
+            out[m] = 0;
+            free(w);
+            return;
+        }
+    }
+    out[0] = 0;
+}
+
+/* Find an account DIRECTLY via LDAP - (sAMAccountName=...) by default,
+   (userPrincipalName=...) for user@upn input, DOMAIN\user resolves the
+   DC of DOMAIN first. This bypasses the local LSA entirely, which
+   prefers the local SAM when a machine account shares the name
+   (dast on the member machine vs etzel31\dast - HANDOFF #24).
+   The W-variants keep umlaut names intact (no CP_ACP conversion). */
+int adq_lookup_samaccount(const char *host, const char *account,
+                          adp_sid **out_sid, char **out_display)
+{
+    wchar_t esc[600], filter[700], base[512];
+    const char *slash = strchr(account, '\\');
+    const char *at = strchr(account, '@');
+    const char *sam = slash ? slash + 1 : account;
+    LDAP *ld = NULL;
+    LDAPMessage *msg = NULL, *entry;
+    PWSTR attrs[3];
+    struct berval **sidvals;
+    PWSTR *uvals;
+    int rc = -1;
+
+    if (!host || !account || !out_sid || !out_display)
+        return -1;
+    *out_sid = NULL;
+    *out_display = NULL;
+
+    ld = adq_ldap_connect_host(host);
+    if (!ld)
+        return -1;
+
+    /* domain root: defaultNamingContext from rootDSE (needs the W variant
+       for wide DNs like DC=ad,DC=ETZEL31,DC=com) */
+    {
+        LDAPMessage *rmsg = NULL, *rentry;
+        PWSTR rattrs[2];
+        PWSTR *rvals;
+        int ok = 0;
+
+        rattrs[0] = (PWSTR)L"defaultNamingContext";
+        rattrs[1] = NULL;
+        if (ldap_search_sW(ld, (PWSTR)L"", LDAP_SCOPE_BASE, (PWSTR)L"(objectClass=*)", rattrs, 0, &rmsg) == LDAP_SUCCESS) {
+            rentry = ldap_first_entry(ld, rmsg);
+            if (rentry) {
+                rvals = ldap_get_valuesW(ld, rentry, (PWSTR)L"defaultNamingContext");
+                if (rvals && ldap_count_valuesW(rvals) > 0) {
+                    if (wcslen(rvals[0]) < sizeof(base) / sizeof(wchar_t)) {
+                        wcscpy(base, rvals[0]);
+                        ok = 1;
+                    }
+                    ldap_value_freeW(rvals);
+                }
+            }
+        }
+        ldap_msgfree(rmsg);
+        if (!ok) {
+            ldap_unbind_s(ld);
+            return -1;
+        }
+    }
+
+    adq_ldap_escape_filter(at ? account : sam, esc, sizeof(esc) / sizeof(wchar_t));
+    if (at)
+        _snwprintf(filter, sizeof(filter) / sizeof(wchar_t), L"(userPrincipalName=%s)", esc);
+    else
+        _snwprintf(filter, sizeof(filter) / sizeof(wchar_t), L"(sAMAccountName=%s)", esc);
+    filter[sizeof(filter) / sizeof(wchar_t) - 1] = 0;
+
+    attrs[0] = (PWSTR)L"objectSid";
+    attrs[1] = (PWSTR)L"displayName";
+    attrs[2] = NULL;
+
+    if (ldap_search_sW(ld, base, LDAP_SCOPE_SUBTREE, filter, attrs, 0, &msg) != LDAP_SUCCESS)
+        goto out;
+    entry = ldap_first_entry(ld, msg);
+    if (!entry)
+        goto out;
+
+    sidvals = ldap_get_values_lenW(ld, entry, (PWSTR)L"objectSid");
+    if (sidvals) {
+        if (sidvals[0] && sidvals[0]->bv_len >= 8) {
+            adp_sid *sid = (adp_sid *)malloc(sizeof(adp_sid));
+            if (sid) {
+                sid->bytes = (uint8_t *)malloc(sidvals[0]->bv_len);
+                if (sid->bytes) {
+                    memcpy(sid->bytes, sidvals[0]->bv_val, sidvals[0]->bv_len);
+                    sid->len = (uint32_t)sidvals[0]->bv_len;
+                    *out_sid = sid;
+                    rc = 0;
+                } else {
+                    free(sid);
+                }
+            }
+        }
+        ldap_value_free_len(sidvals);
+    }
+    uvals = ldap_get_valuesW(ld, entry, (PWSTR)L"displayName");
+    if (uvals) {
+        if (ldap_count_valuesW(uvals) > 0) {
+            size_t n = wcslen(uvals[0]);
+            uint16_t *u8 = NULL;
+            size_t un = 0;
+            if (adp_utf16_to_utf8((const uint16_t *)uvals[0], n, (char **)&u8, &un) == 0 && u8) {
+                *out_display = (char *)u8;
+            }
+        }
+        ldap_value_freeW(uvals);
+    }
+
+out:
+    if (msg)
+        ldap_msgfree(msg);
+    ldap_unbind_s(ld);
+    if (rc != 0) {
+        if (*out_sid) {
+            free((*out_sid)->bytes);
+            free(*out_sid);
+            *out_sid = NULL;
+        }
+        if (*out_display) {
+            free(*out_display);
+            *out_display = NULL;
+        }
+    }
+    return rc;
+}
+
+int adq_dn_from_guid(const char *guid_utf8, char **out_dn)
+{    LDAP *ld;
     LDAPMessage *msg = NULL, *entry;
     char base[128];
     PCHAR attrs[2];

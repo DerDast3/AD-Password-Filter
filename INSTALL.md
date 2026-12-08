@@ -263,7 +263,11 @@ The GUI's **Test** tab evaluates a condition against sample data. With the
 with password Y?" tool: enter a sAMAccountName, press **Load from AD** and
 the fields DN, Groups (tokenGroups SIDs) and Fullname are filled from the
 domain (the DC is discovered via DsGetDcName, so this also works on member
-servers). `IsMemberOf` then evaluates against the real memberships and
+servers). Accepted input forms: plain sAMAccountName, DOMAIN\user
+(the named domain's DC is resolved) and user@upn. The lookup searches
+the AD directly by (sAMAccountName=...) - it does NOT use the local
+LSA, so a same-named local machine account does not shadow the domain
+account. `IsMemberOf` then evaluates against the real memberships and
 `IsLocatedIn/IsLocatedBelow` resolve their GUIDs via LDAP. Without a
 reachable AD those predicates evaluate FALSE and the dry evaluator still
 works. **Leave the condition empty and Evaluate tests ALL rules exactly

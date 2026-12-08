@@ -166,6 +166,20 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
     MessageBox-Pump), liefert SendMessage 0 - obwohl der Handler die
     Batch schon freigegeben hat -> Double-Free -> Heap korrupt -> die
     naechsten Allokationen (wldap32!) krachen mit AV an anderer Stelle.
+24. **Load-from-AD findet nicht jeden Account** (im Feld: 'dast' ->
+    Fehler, 'dastx' -> ok): (a) LsaLookupNames2 (Schritt 1, KEIN LDAP)
+    praefertiert bei unqualifiziertem Namen die LOKALE SAM der Maschine -
+    existiert lokal ein gleichnamiges Konto (User-Fall: lokales 'dast'
+    neben etzel31\dast), kommt die Maschinen-SID zurueck und der
+    <SID=...>-LDAP-Read am Domänen-DC failt. (b) der Name wurde
+    byte-weise Latin-1 nach UTF-16 gewandelt (Umlaute zerstoert).
+    Fix: adq_lookup_samaccount (adquery.c) sucht DIREKT per
+    (sAMAccountName=...) mit W-API (defaultNamingContext aus rootDSE,
+    RFC-4515-Escape, UPN- und DOMAIN\user-Formen, adq_ldap_connect_host
+    mit Timeout), GUI nimmt ihn primaer + DsGetDcName(DOMAIN) fuer
+    DOMAIN\user, LSA nur noch als Fallback (mit
+    adp_utf8_to_utf16 statt Byte-Cast). adbrowse_find_dc_for_domain
+    (DsGetDcNameA mit DomainName) fuer Cross-Domain.
     Fix: Handler nur-lesend (Tree-Rows besitzen Kopien), Worker freit
     IMMER nach SendMessage-Rueckkehr (zugestellt oder nicht).
 15. **Attribut-Liste fuer LDAP-Suche ohne NULL-Terminator** (im Feld:

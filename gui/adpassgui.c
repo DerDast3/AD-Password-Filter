@@ -2567,11 +2567,12 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             break;
         }
         case IDC_T_LOADAD: {
-            char acc[64], host[256], *dn = NULL, *display = NULL;
-            wchar_t wacc[64];
+            char acc[64] = "", host[256], dom[256] = "", *dn = NULL, *display = NULL;
+            const char *slash = NULL;
+            wchar_t wacc[128];
             adp_sid *sid = NULL;
             adp_sid *groups = NULL;
-            int ngroups = 0, i;
+            int ngroups = 0, i, lookup_done = 0;
 
             get_edit_utf8(h, IDC_T_ACC, acc, sizeof(acc));
             if (!acc[0]) {
@@ -2582,16 +2583,42 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 Statusf(L"Not domain-joined - no DC found (Load from AD needs a domain machine).");
                 break;
             }
+            /* DOMAIN\user: the local LSA resolves the plain name to the LOCAL
+               machine account when one shares the name (local 'dast' vs
+               'etzel31\dast') - resolve the DC of the NAMED domain instead */
+            if (slash && (size_t)(slash - acc) < sizeof(dom) - 1) {
+                char dchost[256];
+                size_t dl = (size_t)(slash - acc);
+                memcpy(dom, acc, dl);
+                dom[dl] = '\0';
+                dom[dl + 1] = '\0';
+                if (adbrowse_find_dc_for_domain(dom, dchost, sizeof(dchost))) {
+                    strncpy(host, dchost, sizeof(host) - 1);
+                    host[sizeof(host) - 1] = '\0';
+                }
+            }
             adq_set_ldap_host(host);
             g_test_host_set = 1;
-            {
-                int n = 0;
-                for (n = 0; acc[n] && n < 63; n++)
-                    wacc[n] = (wchar_t)(unsigned char)acc[n];
-                wacc[n] = 0;
+
+            /* primary: direct LDAP (sAMAccountName=...) search */
+            if (adq_lookup_samaccount(host, acc, &sid, &display) == 0 && sid) {
+                lookup_done = 1;
+            } else {
+                /* fallback: LSA (accepts DOMAIN\user and user@upn forms);
+                   convert the name UTF-8 -> UTF-16 properly (umlauts!) */
+                uint16_t *w = NULL;
+                size_t n = 0;
+                if (adp_utf8_to_utf16(acc, strlen(acc), &w, &n) == 0 && w) {
+                    for (i = 0; i < (int)n && i < 63; i++)
+                        wacc[i] = (wchar_t)w[i];
+                    wacc[i] = 0;
+                    free(w);
+                    if (adq_lookup_account(wacc, &sid) == 0 && sid)
+                        lookup_done = 1;
+                }
             }
-            if (adq_lookup_account(wacc, &sid) != 0 || !sid) {
-                { wchar_t *w = widen(acc); Statusf(L"Account lookup failed for '%ls' (LSA).", w); free(w); }
+            if (!lookup_done) {
+                { wchar_t *w = widen(acc); Statusf(L"Account '%ls' not found in the AD (is it a local machine account?).", w); free(w); }
                 break;
             }
             if (adq_read_account(sid, &dn, &groups, &ngroups, &display) != 0) {

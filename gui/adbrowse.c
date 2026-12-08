@@ -266,12 +266,12 @@ static int ab_cmp_items(const void *a, const void *b)
 /* DC of the logged-on user's domain (works on member servers too).
    Returns 1 and the DC name, or 0 when the machine is not domain-joined
    (no LDAP attempt is made in that case - the caller reports the error). */
-int adbrowse_find_dc(char *host, size_t cap)
+int adbrowse_find_dc_for_domain(const char *domain, char *host, size_t cap)
 {
     PDOMAIN_CONTROLLER_INFOA dci = NULL;
     const char *p;
 
-    if (DsGetDcNameA(NULL, NULL, NULL, NULL,
+    if (DsGetDcNameA(NULL, domain && domain[0] ? domain : NULL, NULL, NULL,
                      DS_DIRECTORY_SERVICE_REQUIRED | DS_WRITABLE_REQUIRED | DS_RETURN_DNS_NAME,
                      &dci) == ERROR_SUCCESS && dci && dci->DomainControllerName) {
         p = dci->DomainControllerName;
@@ -287,6 +287,11 @@ int adbrowse_find_dc(char *host, size_t cap)
     if (cap)
         host[0] = '\0';
     return 0;
+}
+
+int adbrowse_find_dc(char *host, size_t cap)
+{
+    return adbrowse_find_dc_for_domain(NULL, host, cap);
 }
 
 static LDAP *ab_ldap_connect(const char *host)

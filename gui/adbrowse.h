@@ -14,4 +14,7 @@ int adbrowse_pick(HWND parent, HINSTANCE hInst, int mode,
    name, or 0 when the machine is not domain-joined (host[0] = 0). */
 int adbrowse_find_dc(char *host, size_t cap);
 
+/* DC of a NAMED domain (child/trusted domains, DOMAIN\user input) */
+int adbrowse_find_dc_for_domain(const char *domain, char *host, size_t cap);
+
 #endif
