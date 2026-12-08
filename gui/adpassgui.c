@@ -2689,12 +2689,26 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             {
                 char gid[128], list[1024];
                 LPSTR s = NULL;
+                int nbad = 0;
                 list[0] = '\0';
                 for (i = 0; i < ngroups && i < 32; i++) {
+                    if (!groups[i].bytes || groups[i].len < 8 ||
+                        groups[i].bytes[0] != 1 ||
+                        (uint32_t)groups[i].bytes[1] * 4 + 8 != groups[i].len) {
+                        dbg_logf("load-ad: group %d not a valid SID structure (len=%u)",
+                                 i, groups[i].bytes ? (unsigned)groups[i].len : 0u);
+                        nbad++;
+                        continue;
+                    }
                     if (!ConvertSidToStringSidA((PSID)groups[i].bytes, &s))
                         continue;
                     snprintf(gid, sizeof(gid), "%s", s);
                     LocalFree(s);
+                    if (strncmp(gid, "S-1-", 4) != 0) {
+                        dbg_logf("load-ad: group %d ConvertSidToStringSidA garbage '%s'", i, gid);
+                        nbad++;
+                        continue;
+                    }
                     if (list[0])
                         strncat(list, ", ", sizeof(list) - strlen(list) - 1);
                     strncat(list, gid, sizeof(list) - strlen(list) - 1);
@@ -2704,6 +2718,8 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                    Groups field showed garbage) */
                 adp_sid_array_free(groups, ngroups);
                 set_edit_utf8(h, IDC_T_GROUPS, list);
+                if (nbad)
+                    dbg_logf("load-ad: %d invalid group SID(s) skipped - is common/sids_win.c current? (bug #26 fix required)", nbad);
             }
             dbg_logf("test tab: loaded '%s' from %s (%d group(s))", acc, host, ngroups);
             { wchar_t *w = widen(acc); Statusf(L"Loaded '%ls' from the AD - %d group(s). Press Evaluate.", w, ngroups); free(w); }
@@ -2801,11 +2817,11 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                         strncat(detail, line, sizeof(detail) - dlen - 1);
                 }
                 {
-                    /* sample data block FIRST - easy to copy back for a
-                       bug report; the password is shown as length only */
-                    char glist[1024];
+                    /* sample data block FIRST - a faithful copy of the DIALOG
+                       FIELDS (the user may have edited them manually), easy
+                       to copy back for a bug report; the password is shown
+                       as length only */
                     char abuf[64] = "-", fbuf[128] = "-", dbuf[512] = "-", sbuf[128] = "-";
-                    int glen = 0;
 
                     if (acc[0]) {
                         snprintf(abuf, sizeof(abuf), "%s", acc);
@@ -2815,20 +2831,10 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                         snprintf(dbuf, sizeof(dbuf), "%s", dn);
                     if (domain[0])
                         snprintf(sbuf, sizeof(sbuf), "%s", domain);
-                    for (i = 0; i < nsids && glen < (int)sizeof(glist) - 40; i++) {
-                        LPSTR s = NULL;
-                        if (ConvertSidToStringSidA((PSID)sids[i].bytes, &s)) {
-                            if (glist[0])
-                                strcat(glist, ", ");
-                            strcat(glist, s);
-                            glen = (int)strlen(glist);
-                            LocalFree(s);
-                        }
-                    }
                     _snprintf(sample, sizeof(sample) - 1,
                               "Sample data:\r\n  Account:     %s\r\n  Fullname:    %s\r\n  DN:          %s\r\n"
                               "  Groups:      %s\r\n  Domain SID:  %s\r\n  Password:    <length %d, not shown>\r\n",
-                              abuf, fbuf, dbuf, glen ? glist : "-", sbuf,
+                              abuf, fbuf, dbuf, groups[0] ? groups : "-", sbuf,
                               pwd[0] ? (int)strlen(pwd) : 0);
                     sample[sizeof(sample) - 1] = 0;
                 }
