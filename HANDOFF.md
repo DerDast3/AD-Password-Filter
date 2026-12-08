@@ -475,10 +475,10 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
   TRUE/NO-RULE/Parsefehler korrekt, Wine-GUI: beide Tabs + Browse-
   Fehler-MessageBox + Check-rules-MessageBox getestet (echtes AD-Browse
   nur auf dem DC möglich), Dienst-Roundtrip grün.
-- **Release `v0.9.0-beta` auf GitHub: Assets am 2026-12-08 aktualisiert**
-  (signierte Binaries vom 08.12. mit allen Fixes: rex negated-class Bug
-  #21, Member-Server-Browser, Test-Tab Load-from-AD + leerer Condition =
-  alle Regeln, Patterns dynamischer Button, Help-Tab RTF; Body mit neuer
-  SHA256-Tabelle). Beide Wine-Suiten gruen gegen die Release-Binaries.
+- **Release `v0.9.0-beta` auf GitHub: Assets am 2026-12-08 17:59 erneut
+  aktualisiert** (Build des Users mit sids-Strukturpruefung #26,
+  Test-Tab: Sample-Block = Dialogfelder wortgetreu, Policy-Expansion;
+  Body mit neuer SHA256-Tabelle). Beide Wine-Suiten gruen gegen die
+  Release-Binaries.
 - Wartend auf: DC-Praxistest + GUI-Test des Users (signierter Build vom
   06.12.2026 in Release/; siehe Liste in Abschnitt 9.1).
