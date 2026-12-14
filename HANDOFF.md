@@ -5,8 +5,10 @@ Alles Wissenswerte über Stand, Architektur, Entscheidungen, gefundene Bugs,
 Workflows und offene Punkte. Ergänzt README.md (Englisch, Überblick),
 INSTALL.md (Deployment) und DOKU.md (Regel-Referenz, 14 Szenarien).
 
-Stand: 2026-12-05, ~700k Token Session-Kontext, Version 0.9.0-beta,
-Commit `195fe2d`, Repo github.com/DerDast3/AD-Password-Filter (public, main).
+Stand: 2026-12-08, ~800k Token Session-Kontext, Version 0.9.0-beta,
+Commit `a5c7b55`, Repo github.com/DerDast3/AD-Password-Filter (public, main).
+Release-Assets v0.9.0-beta = signierter Build 08.12.2026 17:59 des Users
+(alle Fixes bis Bug #26; Sessions-Rollover nach ~800k Token).
 
 ---
 
@@ -480,5 +482,9 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
   Test-Tab: Sample-Block = Dialogfelder wortgetreu, Policy-Expansion;
   Body mit neuer SHA256-Tabelle). Beide Wine-Suiten gruen gegen die
   Release-Binaries.
-- Wartend auf: DC-Praxistest + GUI-Test des Users (signierter Build vom
-  06.12.2026 in Release/; siehe Liste in Abschnitt 9.1).
+- Wartend auf: DC-Praxistest (Notification Packages + Reboot, echte
+  Passwortaenderungen gegen die jetz SCHARFEN Regeln - rex-Fix #21!),
+  GUI-Check auf dem DC (Load from AD mit dast/dastx/biadmin, Help-Tab
+  RTF-Ansicht). Build vom 08.12. 17:59, alle Suiten gruen, GitHub-
+  Release-Assets = dieser Stand.
+
