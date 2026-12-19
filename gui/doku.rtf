@@ -36,7 +36,7 @@
 |  PasswordFilter() ---     | madeByDast\\|-> SID lookup    (LDAP subtree)  |\line
 |                           | ADpassSvc  |-> <SID=..> BASE (DN, groups)    |\line
 |                           | <--------- |-> rule evaluation (Condition)   |\line
-+---------------------------+ACCEPT/     +---------------------------------+\line
++---------------------------+ ACCEPT/    | -> verdict (accept/reject/busy) |\line
                              REJECT      +---------------------------------+\line
         plaintext passwords never leave the machine\line
  \cell \row}
