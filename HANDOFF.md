@@ -707,147 +707,50 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
     ersetzt). Kein echter N-Pool: Serialisierung reicht bei
     menschlicher Passwort-Rate, Rolling deckt Resilienz ab.
     Verifikation: make all 0 W, Selftest, e2e, GUI-Suite, audit.
-44. **rootDSE instant-fail + NC-Fallback (DC-Praxistest 9):**
-    Logfile-Zeitstempel beweisen: rootDSE-Lesung scheitert INSTANT
-    (gleiche ms wie connect+bind OK) auch beim Dienststart mit IDLE
-    lsass - kein Lock/Rekursions-Fall, sondern Kontext-Quirk (Dienst
-    bindet als LocalSystem/Maschinenkonto, GUI im Admin-Kontext
-    funktioniert an derselben Codeline; Kandidat: LDAP-Signing-
-    Anforderung 0x2024 auf 389 für authentifizierte Ops). Folge:
-    NC-Lesefail -> Verbindung gedroppt -> Hot-Pfad ohne Verbindung
-    -> err=-3-Kreis (der eigentliche Verdict-Verlust!). Fix:
-    (a) granulare rootDSE-Traces (search rc + ldap_err2string, no
-    entry, attribute missing), (b) NC-FALLBACK ohne LDAP:
-    GetComputerNameEx(DnsDomain) -> DC=a,DC=b,DC=c (gecacht) - die
-    Verbindung wird bei rootDSE-Fail NICHT mehr gedroppt (NC ist ein
-    Such-Parameter, kein Verbindungsmerkmal), (c) Renewal nutzt
-    denselben Fallback, (d) Logfile-CRLF (Notepad). offene Stufen
-    je nach nächstem Feldlauf: FQDN statt localhost als Service-Host,
-    LDAPS/636 oder LDAP_OPT_SIGN bei 0x2024. psexec -s GUI-Test
-    (SYSTEM-Kontext-Diskriminator) vom User vorgeschlagen/ausstehend.
-46. **FQDN als Service-LDAP-Host (DC-Praxistest 10, DIE Lösung):**
-    Beweiskette: (a) psexec-Experiment - GUI als SYSTEM via FQDN
-    (DsGetDcName) funktioniert, (b) Dienst als LocalSystem via
-    "localhost" -> LDAP_OPERATIONS_ERROR (0x1) INSTANT auf JEDE
-    Suche, auf FRISCHEN Verbindungen, Retry inklusive (4 Events +
-    Logfile-Zeilen belegt), (c) Kontext ausgeschlossen (beide SYSTEM),
-    Timing ausgeschlossen (idle, instant) -> einziger verbleibender
-    Unterschied: localhost hat kein gültiges SPN ("ldap/localhost"
-    existiert nicht) -> Negotiate-Bind auf Loopback landet
-    eingeschränkt/anonymous -> jede authentifizierte Operation ->
-    OPERATIONS_ERROR. Fix: service_init setzt den LDAP-Host auf den
-    eigenen FQDN (GetComputerNameEx(ComputerNameDnsHostname), UTF-8,
-    "localhost" als Fallback), vor adq_init() -> Eager-Connect baut
-    gegen den FQDN. Bonus-Verifikation im Feld: die granularen
-    rootDSE-Zeilen sollten mit sauberer Session endlich feuern
-    geplanten rootDSE-Zeilen endlich feuern (kollabiert das Mystery)
-    oder rootDSE bleibt quirky und der Fallback-NC trägt weiter. Deploy:
-    nur ADpassSvc.exe, kein Reboot. 50. **IID-Korrektur (DC-Praxistest
-    13, User-Fund):** Erster ADSI-Feldlauf: E_NOINTERFACE (0x80004002)
-    am rootDSE-Bind - User-Registry-Check entlarvte die Ursache:
-    {FD825B31-...} war NICHT registriert, {FD8256D0-FD15-11CE-ABC4-
-    02608C9E7553} = IADs (mit ProxyStub) WAR es. Beide Hand-IIDs waren
-    falsch (Errat-Fehler), korrigiert nach Wine-IDL iads.idl:
-    ADQ_IID_IADs = FD8256D0-FD15-11CE-ABC4-02608C9E7553,
-    ADQ_IID_IDirectorySearch = 109BA8EC-92F0-11D0-A790-00C04FD8D5A8
-    (der Suche-Wert verifiziert in mingw-libadsiid.a als Blob
-    eca89b10f092d011a79000c04fd8d5a8). Lektion: IIDs NIE aus dem
-    Gedächtnis - Registry-Check (HKCR\Interface\<IID>) oder
-    initguid+Header. Feldlauf war sonst sauber: Lookup-Fehlschlag
-    mit ordentlichem hr-Code (0x80004002) in Event+Log = die neue
-    Diagnostik-Kette funktioniert Ende-zu-Ende. 51. **Zwei-Codesign-
-    Trennung (User-Anforderung, Firma vs. privat):** Binaries aus der
-    Firma = DigiCert-Codesign (dürfen NIE nach GitHub), Zuhause =
-    privates Certum-Authenticode (das einzige für Releases). Gate in
-    make_release.sh: PE-Certificate-Table (Data Directory 4) je Binary
-    auslesen, WIN_CERTIFICATE-Einträge nach Issuer-Markern durchsuchen
-    -> signer=Certum (OK) / DigiCert (HARD FAIL, auch ohne --force!) /
-    Certum+DigiCert (WARN: TSA-Issuer möglich, Signer ist Certum) /
-    none (FAIL: unsigniert) / unknown (FAIL). Live-Test gegen die
-    19.12-Firmen-Binaries: DigiCert erkannt -> Upload verweigert (Gate
-    funktioniert). tools/verify_sig.ps1 (Windows-Seite, vor dem
-    SFTP-Upload): Get-AuthenticodeSignature je Binary, FAIL bei
-    Status!=Valid / DigiCert / nicht-Certum. Prozess-Regel: Zuhause
-    bauen + Certum-Signieren -> verify_sig.ps1 -> SFTP -> make_release
-    (Gate bestätigt nochmals). Caveat: TSA-Issuer könnte DigiCert
-    sein (Certum+DigiCert-Warnung, kein Fail); der Signer selbst ist
-    der Gate-Kern. 46b: #46 griff ins Leere -
-    GetComputerNameEx(DnsHostname) lieferte KURZNAMEN ("adsynctarget")
-    auf diesem DC (DNS-Hostname-Registrierung unvollständig) -> SPN-
-    Problem blieb + NEU: 2.3s-DNS-Delay pro Connect (Kurzname-Auflösung,
-    direkt an der 2s-DLL-Timeout-Grenze). Fix ersetzt die Host-Kette
-    durch den GUI-BEWIESENEN Weg: DsGetDcNameA(DS_RETURN_DNS_NAME) ->
-    DomainControllerName ohne "\\" (FQDN, identisch zu
-    adbrowse_find_dc_for_domain, adbrowse.c:274); Fallbacks:
-    NetBIOS+"."+DnsDomain komponiert, dann "localhost". Includes:
-    dsgetdc.h + lm.h (NetApiBufferFree, ComputerNamePhysicalNetBIOS -
-    mingw hat kein ComputerNameNetBIOSName-Enum!). Build-Listen um
-    netapi32 erweitert (Service). 49. **Weg B: ADSI-Portierung des
-    Service-Hot-Pfads (DC-Praxistest 12, implementiert - Feldverifikation
-    offen):** Nachweis-Kette komplett: wldap32 im echten Dienstkontext
-    scheitert kontextspezifisch (LocalSystem UND NetworkService, FQDN,
-    frische Verbindungen, Sign+Seal erzwungen - alles 0x1 instant),
-    ADSI als LocalSystem-Dienst funktioniert (User-Sample bewiesen).
-    Portierung nach dem Sample-Muster: activeds.dll DYNAMISCH geladen
-    (LoadLibraryW + GetProcAddress ADsOpenObject) - Wine (kein ADSI)
-    fällt auf den wldap32-Pfad zurück -> e2e B2 bleibt grün. Neue
-    adsi_lookup_account: CoInitializeEx(MTA) pro Aufruf,
-    ADsOpenObject(LDAP://rootDSE, ADS_SECURE_AUTHENTICATION) ->
-    defaultNamingContext -> IDirectorySearch am NC (SUBTREE,
-    sAMAccountName/UPN) -> objectSid (OCTET_STRING ->
-    adp_sid_from_binary) + distinguishedName + tokenGroups (multi
-    OCTET_STRING -> SID-Array). adsi_dn_from_guid via
-    LDAP://<GUID=...>-Bind + IADs::Get(adsPath) -> DN-Extraktion.
-    ADSI-hr (echter Windows/DS-Code 0x8007xxxx) in Event+Log. IIDs
-    lokal definiert (ADQ_IID_IADs = FD825B31-DF5B-11CF-A5C4-00104A9FD77D,
-    ADQ_IID_IDirectorySearch = 109BA8EC-47F6-11D2-A29D-00C04F68EBFF -
-    mingw-libadsiid.a ist leer/ohne GUID-Daten). wldap32-Fallback
-    bleibt für GUI + Nicht-ADSI-Hosts (fresh-connect, Sign+Seal
-    bleibt). ENTFERNT: Connection-Pool, Eager-Connect, Rolling-Renewal-
-    Thread, g_conn-Apparat (ADSI öffnet pro Query frisch wie das
-    Sample - kein Verbindungszustand). pwsvc: adq_init()-Aufruf
-    entfernt. Build-Listen: Service + GUI um ole32/oleaut32 erweitert
-    (mingw -lole32 -loleaut32, MSVC ole32.lib oleaut32.lib); adquery.c
-    braucht COBJMACROS + iads.h + adshlp.h + adserr.h. WICHTIG fürs
-    Feld: Achtung Reihenfolge - LDAP://<GUID>-Pfade löst ADSI nativ;
-    adq_read_account bleibt wldap32 (nur GUI-Nutzer). Deploy: nur
-    ADpassSvc.exe. User-Hinweis: SampleServiceToReadAd.c
-    (ADSI-ADsOpenObject ADS_SECURE_AUTHENTICATION) als Weg B in der
-    Hinterhand, falls A im Feld weiterhin 0x1 liefert - das Sample
-    läuft als LocalSystem-Dienst per Design. 47. **Drei-Ebenen-
-    Fehlcode-Diagnostik (DC-Praxistest 11):** User-Feldlauf mit FQDN:
-    weiterhin rc=0x1 instant ×2, auf FQDN-Verbindungen — Host-Theorie
-    TOT (FQDN funktioniert in der GUI als SYSTEM, scheitert im
-    Dienst). Kein Umbau (ADSI/LDAPS zurückgestellt); stattdessen
-    Diagnostik auf DREI Ebenen: (a) LDAP-rc (0x1 OPERATIONS_ERROR),
-    (b) LdapGetLastError() (wldap32-thread-lokal, verdichtet
-    Netzwerk-/SSPI-Fehler), (c) GetLastError() (Win32-Ebene) —
-    in Logfile-Trace UND Event-262-Text
-    ("... (ldaprc=1 lasterr=0x… win32=0x…)"). LdapGetLastError vor
-    GetLastError gelesen (kein Clobber-Risiko). Plus externer
-    Diagnose-Plan (User-Analyse): ETW für wldap32
-    (HKLM\System\CurrentControlSet\Services\ldap\Tracing\ADpassSvc.exe
-    + logman), NetworkService-Gegenprobe (sc config obj= NetworkService)
-    zum Trennen Maschinenkonto- vs. Service-Kontext-Effekte. Deploy:
-    nur ADpassSvc.exe. 48. **Fix A: LDAP_OPT_SIGN+SEAL (DC-Praxistest
-    12):** Drei-Ebenen-Befund war entscheidend: win32=0x0 + instant
-    rc=0x1 auf FRISCHEN FQDN-Verbindungen = KEIN Netz/SSPI/Transport -
-    der LDAP-SERVER verweigert die Operation. Hauptverdacht: LDAP-
-    Signing-Pflicht (Server-/Client-Policy), die NEGOTIATE-ohne-Sign-
-    Flag auf 389 nicht erfüllt; die GUI funktionierte, weil ihre
-    Session Kerberos+Signierung verhandelt (psexec-Systemkontext).
-    Fix: ldap_set_option(LDAP_OPT_SIGN/LDAP_OPT_SEAL, LDAP_OPT_ON)
-    NACH ldap_init, VOR ldap_connect/bind_s in adq_ldap_connect_host
-    (gilt für alle Verbindungen: Service + GUI-Pfade - sollte nur
-    helfen). mingw-Header: LDAP_OPT_SEAL fehlt (0x96, MSVC-Hat-ihn)
-    -> guarded define; LDAP_OPT_ON ist void*-konstant (kein DWORD).
-    Erwartung im Feld: signierte Session -> rootDSE endlich OK (Mystery
-    kollabiert), Suche läuft -> 1324+REJECT. Fallback bei 0x1:
-    ETW mit -p Provider (ohne -p zeichnet die -ets-Session NICHTS auf
-    - User-Befund) + NetworkService-Gegenprobe + LDAPS/636. WICHTIG fürs nächste
-    DLL-Deploy: der LSASS-DLL-Stand (Boot 16.12 17:12) hat NOCH
-    KEIN #37 (Event-Log-Diagnostik) - DLL + Reboot nachholen,
-    sonst bleiben Fail-opens stumm.
+44. **Verdict-Verlust-Saga (kompaktiert; die Eintraege #44-#50 waren
+    Zwischenstufen einer Diagnose, deren WURZEL erst #52/#53 fand):**
+    Symptom ab #39: der Dienst berechnet korrekte Verdicts, aber LSASS
+    setzt das Kennwort trotzdem (Fail-open) - nur bei echten
+    Kennwortvorgaengen, nie bei harness-Tests. AUSGESCHLOSSEN durch
+    Feldmessungen: Konto (LocalSystem/NetworkService), Host
+    (localhost/Kurzname/FQDN), Signierung (Sign+Seal erzwungen),
+    Verbindungsmodus (Pool/frisch), Timing (idle/in-flight). Die zwei
+    WURZELN stehen in #52/#53: (1) tokenGroups (konstruiertes
+    Attribut, BASE-Scope-Pflicht lt. MS-Doku) in der SUBTREE-Suche ->
+    OPERATIONS_ERROR instant; (2) LsaLookupNames2-RPC in den
+    im Passwortvorgang blockierten lsass -> zirkulaerer Wait, gemessen
+    immer ~2078 ms (= DLL-Timeout 2000 + eps), Verdict verworfen.
+    FIX = 14.12-Zwei-Stufen-Design restauriert: LsaLookupNames2 (SID)
+    + BASE <SID=...>-Suche (DN+tokenGroups), KEINE SUBTREE-Suche mit
+    tokenGroups, LSA bleibt im Hot-Pfad (funktioniert - der
+    "Rekursions"-Verdacht war durch die BASE-Suche hinfaellig, die
+    damals im Pfad war). NACHTRAGLICH ENTFERNT wuehrend der Jagd:
+    Connection-Pool/Eager-Connect/Rolling-Renewal, NC-Fallback-
+    Apparat, ADSI-Portierung (dein SampleServiceToAd.c bewies ADSI
+    als LocalSystem-Dienst, aber Weg C machte es ueberfluessig).
+    BEHALTEN (Code): FQDN-Host via DsGetDcName, Sign+Seal, Logfile,
+    Drei-Ebenen-Diagnostik, Maschinenkonto-Ausnahme. LEKTIONEN:
+    (a) konstruierte Attribute nur mit BASE-Scope, (b) IIDs nie aus
+    dem Gedaechtnis (Registry-Check HKCR\Interface/<IID>), (c) ein
+    neuer Trace in einer bestehenden Suchkette (rootDSE-Lesung) kann
+    den belegten Pfad vergiften - API-Pathos vor Umbauten einfrieren,
+    (d) ETW: logman -ets-Sessions zeichnen ohne -p Provider nichts auf.
+45. **Zwei-Codesign-Trennung (User-Anforderung, realer Feature-Gate
+    in make_release.sh + tools/verify_sig.ps1):** Binaries aus der
+    Firma = DigiCert-Codesign (duerfen NIE nach GitHub), Zuhause =
+    privates Certum-Authenticode. Gate im make_release.sh: PE-
+    Certificate-Table (Data Directory 4) je Binary auslesen, nach
+    Issuer-Markern: signer=Certum (OK) / DigiCert (HARD FAIL, auch
+    ohne --force) / Certum+DigiCert (WARN: DigiCert-TSA, Signer ist
+    Certum - der Regel-Fall: signtool /tr timestamp.digicert.com) /
+    none / unknown (FAIL). Live-Probe: die 19.12-Firmen-Binaries
+    wurden korrekt abgelehnt. verify_sig.ps1 (Windows-Seite):
+    Get-AuthenticodeSignature je Binary vor dem SFTP-Upload. Prozess:
+    Zuhause bauen + Certum -> verify_sig.ps1 -> SFTP -> make_release
+    (Gate bestaetigt). Caveat: der Gate-Wurf hatte einen Var-Ref-
+    Bug (opt_off/e_lfanew statt pe) - im Release-Lauf 35a412b
+    korrigiert. Und: make_release pusht nur den TAG, nicht den
+    Branch - Branch-Push ist manuell (Handoff-Notiz #56).
 40. **Maschinenkonto-Ausnahme sichtbar (Debug-gegated):** User meldete
     "keine Einträge im Eventlog" beim exempt-Test - korrekt (exempt =
     by design stumm, kein Fail-open) UND der Test lief im
@@ -899,8 +802,6 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
     Hot-Pfad benutzt den NC nicht mehr), Logfile,
     Maschinenkonto-Ausnahme, Event-Diagnostik. Verifikation: make
     all 0 W, Selftest, e2e, GUI-Suite, audit. Deploy: nur
-    ADpassSvc.exe, kein Reboot. LEKTION: konstruierte Attribute
-    (tokenGroups etc.) NUR mit     all 0 W, Selftest, e2e, GUI-Suite, audit. Deploy: nur
     ADpassSvc.exe, kein Reboot. LEKTION: konstruierte Attribute
     (tokenGroups etc.) NUR mit BASE-Scope anfragen -
     Subtree+konstruiert = OPERATIONS_ERROR. 54. **FELDTEST ABGESCHLOSSEN
