@@ -28,3 +28,4 @@ Computer-Account.txt
 DC-Runbook-FixA.txt
 HANDOFF.md
 SampleServiceToReadAd.c
+tools/verify_sig.ps1
