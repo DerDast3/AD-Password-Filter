@@ -30,14 +30,14 @@
 \pard \par
 \pard\plain\f0\fs20 \b\cf1\fs28 1. Architecture in one picture\cf0 \par
 \par
-\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl LSASS (every writable DC)                     ADpassSvc.exe (same DC, LocalSystem)\line
-+----------------------------+ named        +-------------------------------------+\line
-| dastsPwdFilter.dll         | pipe         |  multithreaded pipe server          |\line
-|  PasswordFilter() -------- | madeByDast\\  |  -> SID lookup       (LDAP subtree) |\line
-|                            | ADpassSvc    |  -> <SID=...> BASE   (DN, groups)   |\line
-|                            | <---------   |  -> rule evaluation  (Condition)    |\line
-+----------------------------+ ACCEPT/      +-------------------------------------+\line
-                               REJECT       +-------------------------------------+\line
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)\line
++---------------------------+named       +---------------------------------+\line
+| dastsPwdFilter.dll        |pipe        | multithreaded pipe server       |\line
+|  PasswordFilter() ---     | madeByDast\\|-> SID lookup    (LDAP subtree)  |\line
+|                           | ADpassSvc  |-> <SID=..> BASE (DN, groups)    |\line
+|                           | <--------- |-> rule evaluation (Condition)   |\line
++---------------------------+ACCEPT/     +---------------------------------+\line
+                             REJECT      +---------------------------------+\line
         plaintext passwords never leave the machine\line
  \cell \row}
 \pard \par

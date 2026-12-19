@@ -31,14 +31,14 @@ is covered in **[INSTALL.md](INSTALL.md)**.
 ## 1. Architecture in one picture
 
 ```
-LSASS (every writable DC)                     ADpassSvc.exe (same DC, LocalSystem)
-+----------------------------+ named        +-------------------------------------+
-| dastsPwdFilter.dll         | pipe         |  multithreaded pipe server          |
-|  PasswordFilter() -------- | madeByDast\  |  -> SID lookup       (LDAP subtree) |
-|                            | ADpassSvc    |  -> <SID=...> BASE   (DN, groups)   |
-|                            | <---------   |  -> rule evaluation  (Condition)    |
-+----------------------------+ ACCEPT/      +-------------------------------------+
-                               REJECT       +-------------------------------------+
+LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
++---------------------------+named       +---------------------------------+
+| dastsPwdFilter.dll        |pipe        | multithreaded pipe server       |
+|  PasswordFilter() ---     | madeByDast\|-> SID lookup    (LDAP subtree)  |
+|                           | ADpassSvc  |-> <SID=..> BASE (DN, groups)    |
+|                           | <--------- |-> rule evaluation (Condition)   |
++---------------------------+ACCEPT/     +---------------------------------+
+                             REJECT      +---------------------------------+
         plaintext passwords never leave the machine
 ```
 
