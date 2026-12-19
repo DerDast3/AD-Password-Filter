@@ -14,14 +14,14 @@ Plaintext passwords never leave the machine.
 ## How it works
 
 ```
-LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
-+---------------------------+   named     +------------------------------------+
-| dastsPwdFilter.dll        |  pipe       |  multithreaded pipe server         |
-|  PasswordFilter() ------- | madeByDast\ |  -> LsaLookupNames2   (SID)        |
-|  on any error: TRUE       | ADpassSvc   |  -> LDAP localhost    (DN, groups)  |
-|                           | <---------- |  -> rule evaluation  (Condition)   |
-+---------------------------+ ACCEPT/     |  -> verdict (accept/reject/busy)   |
-                              REJECT      +------------------------------------+
+LSASS (every writable DC)                     ADpassSvc.exe (same DC, LocalSystem)
++----------------------------+ named        +-------------------------------------+
+| dastsPwdFilter.dll         | pipe         |  multithreaded pipe server          |
+|  PasswordFilter() -------- | madeByDast\  |  -> SID lookup       (LDAP subtree) |
+|                            | ADpassSvc    |  -> <SID=...> BASE   (DN, groups)   |
+|                            | <---------   |  -> rule evaluation  (Condition)    |
++----------------------------+ ACCEPT/      +-------------------------------------+
+                               REJECT       +-------------------------------------+
         plaintext passwords never leave the machine
 ```
 
