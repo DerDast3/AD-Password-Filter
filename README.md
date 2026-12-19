@@ -20,7 +20,7 @@ LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 |  PasswordFilter() ---     | madeByDast\|-> SID lookup    (LDAP subtree)  |
 |                           | ADpassSvc  |-> <SID=..> BASE (DN, groups)    |
 |                           | <--------- |-> rule evaluation (Condition)   |
-+---------------------------+ ACCEPT/    | -> verdict (accept/reject/busy) |
++---------------------------+ACCEPT/     | -> verdict (accept/reject/busy) |
                              REJECT      +---------------------------------+
         plaintext passwords never leave the machine
 ```
