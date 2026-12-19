@@ -55,7 +55,7 @@ printf "== 1. reset + seed test data ==\n"
 reg_del_key 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules'
 reg_del_key 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Policies'
 reg_del_key 'HKLM\SOFTWARE\madeByDast\ADpassSvc\KnownOUs'
-reg_del_key 'HKLM\SOFTWARE\madeByDast\patterns'
+reg_del_key 'HKLM\SOFTWARE\madeByDast\ADpassSvc\patterns'
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\KnownOUs' 'IT' REG_SZ '{a1b2c3d4-0000-0000-0000-000000000002}'
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\01' Condition REG_SZ 'IsLocatedIn("IT") AND PwdMinLen(12)'
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\01' Weight REG_DWORD 10
@@ -63,8 +63,8 @@ reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\02' Condition REG_SZ 'IsLocate
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\02' Weight REG_DWORD 20
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\03' Condition REG_SZ 'PwdMinLen(100)'
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\03' Weight REG_DWORD 5
-reg_add 'HKLM\SOFTWARE\madeByDast\patterns\common' qwertz REG_SZ 'qwertz'
-reg_add 'HKLM\SOFTWARE\madeByDast\patterns\common' seq123 REG_SZ '123'
+reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\patterns\common' qwertz REG_SZ 'qwertz'
+reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\patterns\common' seq123 REG_SZ '123'
 pass "registry test data written"
 
 printf "== 2. host + wine selftest ==\n"
@@ -126,6 +126,19 @@ wine "$BUILD/harness.exe" pipe validate jdoe "John Doe" "Kurz1!" >"$ROOT/tmp/e2e
 [ "$(verdict_of "$ROOT/tmp/e2e_v1.txt")" = "ACCEPT" ] && pass "real service: account unresolvable -> ACCEPT (fail-open)" || fail "real service: fail-open ACCEPT (got: $(verdict_of "$ROOT/tmp/e2e_v1.txt"))"
 wine "$BUILD/harness.exe" pipe validate svc_acc "" "StarkesPW123!" set >"$ROOT/tmp/e2e_v3.txt" 2>&1
 [ "$(verdict_of "$ROOT/tmp/e2e_v3.txt")" = "ACCEPT" ] && pass "real service: SET flag -> ACCEPT" || fail "real service: SET flag -> ACCEPT"
+wine "$BUILD/harness.exe" pipe validate "MACHINE01$" "" "x" >"$ROOT/tmp/e2e_v4.txt" 2>&1
+[ "$(verdict_of "$ROOT/tmp/e2e_v4.txt")" = "ACCEPT" ] && pass "real service: machine account \$ -> ACCEPT (exempt)" || fail "real service: machine account exempt (got: $(verdict_of "$ROOT/tmp/e2e_v4.txt"))"
+grep -q "machine account -> ACCEPT (exempt)" "$LOG" && pass "real service: machine account traced as exempt" || fail "real service: machine account exempt trace missing"
+
+printf "== B2b. real service: serial validates, no listener gaps ==\n"
+gaps=0
+i=0
+while [ $i -lt 30 ]; do
+    wine "$BUILD/harness.exe" pipe validate jdoe "John Doe" "Kurz1!" >"$ROOT/tmp/e2e_gap.txt" 2>&1
+    grep -q "verdict: ACCEPT" "$ROOT/tmp/e2e_gap.txt" || gaps=$((gaps+1))
+    i=$((i+1))
+done
+[ "$gaps" = 0 ] && pass "real service: 30 serial validates, all answered (no listener gap)" || fail "real service: $gaps/30 serial validates unanswered (listener gap?)"
 
 printf "== B3. malformed frames -> disconnect, service survives ==\n"
 for preset in badmagic badversion badmsgtype hugepayload sum-mismatch oddlen shortframe garbage stop-badtoken; do

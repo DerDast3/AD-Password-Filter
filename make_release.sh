@@ -91,9 +91,42 @@ else:
     if sign_day < mtday - datetime.timedelta(days=1) and not force:
         sys.exit(f"signing date {sign_day.isoformat()} is before the build date {mtday.isoformat()} - implausible (--force to override)")
     print(f"signed, FileVersion {ms >> 16}.{ms & 0xFFFF}.{f3}.{f4}, signing date {sign_day.isoformat()}")
+
+# Authenticode signer gate: GitHub releases need the PRIVATE certificate (Certum).
+# Company builds are signed with DigiCert and must never be uploaded (HANDOFF #51).
+ddir_off = opt_off + (112 if magic == 0x20b else 96)
+va, csize = struct.unpack_from('<II', data, ddir_off + 4 * 8)
+signer = "none"
+if csize > 0 and va + csize <= len(data):
+    blob = data[va:va + csize]
+    has_c = b'Certum' in blob
+    has_d = b'DigiCert' in blob
+    if has_c and not has_d:
+        signer = "Certum"
+    elif has_d and not has_c:
+        signer = "DigiCert"
+    elif has_c and has_d:
+        signer = "Certum+DigiCert(TSA?)"
+    else:
+        signer = "unknown"
+print(f"signer={signer}")
 PYCHK
 )
   [ $? -eq 0 ] || FAIL "$p: check failed: $OUT"
+
+  # signature gate (HANDOFF #51): GitHub = private Certum Authenticode only
+  case "$OUT" in
+    *signer=DigiCert*)
+      FAIL "$f: signed with the COMPANY certificate (DigiCert) - GitHub releases need the private Certum Authenticode; rebuild at home and re-sign (--force does NOT override this gate)" ;;
+    *signer=none*)
+      FAIL "$f: no Authenticode signature found - sign with the private Certum certificate before release" ;;
+    *signer=Certum+DigiCert*)
+      echo "  NOTE: Certum signer + DigiCert element (timestamp authority?) - OK, signer is Certum" ;;
+    *signer=Certum*)
+      echo "  signer: Certum (private) - OK" ;;
+    *signer=unknown*)
+      FAIL "$f: signature present but neither Certum nor DigiCert found - check the signing setup" ;;
+  esac
 
   FILE_TS=$(stat -c %Y "$p")
   if [ "$FILE_TS" -lt "$COMMIT_TS" ] && [ "$FORCE" -ne 1 ]; then

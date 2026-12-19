@@ -1,4 +1,5 @@
 #include "../common/protocol.h"
+#include "pipeclient.h"
 
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
@@ -42,7 +43,7 @@ static BOOL is_trusted_server(HANDLE pipe)
     return ok;
 }
 
-int adp_pipe_call(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
+int adp_pipe_call(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict, uint32_t *err_out)
 {
     HANDLE h = INVALID_HANDLE_VALUE;
     HANDLE ev = NULL;
@@ -51,6 +52,8 @@ int adp_pipe_call(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
     int attempt;
     int rc = -1;
 
+    if (err_out)
+        *err_out = 0;
     if (!frame || frame_len < ADPASS_HEADER_SIZE || !verdict)
         return -1;
 
@@ -59,48 +62,87 @@ int adp_pipe_call(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
                         OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
         if (h != INVALID_HANDLE_VALUE)
             break;
-        if (GetLastError() != ERROR_PIPE_BUSY)
+        {
+            DWORD err = GetLastError();
+            if (err == ERROR_PIPE_BUSY) {
+                if (!WaitNamedPipeW(ADPASS_PIPE_NAME_W, ADPASS_CONNECT_TIMEOUT_MS)) {
+                    if (err_out)
+                        *err_out = GetLastError();
+                    return -1;
+                }
+                continue;
+            }
+            if (err == ERROR_FILE_NOT_FOUND) {
+                if (attempt < 2) {
+                    Sleep(20);
+                    continue;
+                }
+                if (err_out)
+                    *err_out = err;
+                return -1;
+            }
+            if (err_out)
+                *err_out = err;
             return -1;
-        if (!WaitNamedPipeW(ADPASS_PIPE_NAME_W, ADPASS_CONNECT_TIMEOUT_MS))
-            return -1;
+        }
     }
     if (h == INVALID_HANDLE_VALUE)
         return -1;
     if (!is_trusted_server(h)) {
         CloseHandle(h);
+        if (err_out)
+            *err_out = ERROR_ACCESS_DENIED;
         return -1;
     }
     ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!ev) {
         CloseHandle(h);
+        if (err_out)
+            *err_out = GetLastError();
         return -1;
     }
 
     memset(&ov, 0, sizeof(ov));
     ov.hEvent = ev;
     if (!WriteFile(h, frame, frame_len, NULL, &ov)) {
-        if (GetLastError() != ERROR_IO_PENDING)
+        if (GetLastError() != ERROR_IO_PENDING) {
+            if (err_out)
+                *err_out = GetLastError();
             goto out;
+        }
         if (WaitForSingleObject(ev, ADPASS_IO_TIMEOUT_MS) != WAIT_OBJECT_0) {
+            if (err_out)
+                *err_out = ADP_PIPE_ERR_IO_TIMEOUT;
             CancelIoEx(h, &ov);
             goto out;
         }
-        if (!GetOverlappedResult(h, &ov, &transferred, FALSE) || transferred != frame_len)
+        if (!GetOverlappedResult(h, &ov, &transferred, FALSE) || transferred != frame_len) {
+            if (err_out)
+                *err_out = GetLastError();
             goto out;
+        }
     }
 
     ResetEvent(ev);
     memset(&ov, 0, sizeof(ov));
     ov.hEvent = ev;
     if (!ReadFile(h, verdict, sizeof(uint32_t), NULL, &ov)) {
-        if (GetLastError() != ERROR_IO_PENDING)
+        if (GetLastError() != ERROR_IO_PENDING) {
+            if (err_out)
+                *err_out = GetLastError();
             goto out;
+        }
         if (WaitForSingleObject(ev, ADPASS_IO_TIMEOUT_MS) != WAIT_OBJECT_0) {
+            if (err_out)
+                *err_out = ADP_PIPE_ERR_IO_TIMEOUT;
             CancelIoEx(h, &ov);
             goto out;
         }
-        if (!GetOverlappedResult(h, &ov, &transferred, FALSE) || transferred != sizeof(uint32_t))
+        if (!GetOverlappedResult(h, &ov, &transferred, FALSE) || transferred != sizeof(uint32_t)) {
+            if (err_out)
+                *err_out = GetLastError();
             goto out;
+        }
     }
     rc = 0;
 

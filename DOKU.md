@@ -33,7 +33,7 @@ is covered in **[INSTALL.md](INSTALL.md)**.
 ```
 LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 +---------------------------+    Named     +------------------------------------+
-| dastsPwdFilter.dll         |    Pipe      |  Pipe server (multithreaded)       |
+| dastsPwdFilter.dll        |    Pipe      |  Pipe server (multithreaded)       |
 |  PasswordFilter() ------- | \\.\pipe\    |  -> LsaLookupNames2  (SID)         |
 |  on any error: TRUE       | madeByDast\  |  -> LDAP localhost   (DN, groups)  |
 |                           | ADpassSvc    |  -> rule evaluation  (Condition)   |
@@ -42,9 +42,29 @@ LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 ```
 
 - The DLL is deliberately "dumb": it packages account, display-name and
-  password data into one frame and asks the service. **Any** error (service
+  password data into one frame and asks the service. The frame header
+  carries the three field lengths in bytes; the payload concatenates the
+  fields as UTF-16LE **without separators or NUL terminators** — receivers
+  must split by header lengths (the service uses `adp_payload_split`).
+  **Any** error (service
   down, timeout, protocol error, busy) yields `TRUE` = the stock AD password
   complexity applies (fail-open).
+- Windows calls password filters on **both** the user-initiated change
+  path (`NetUserChangePassword`, Ctrl+Alt+Del "Change password") **and**
+  administrative resets (ADUC "Reset password", `NetUserSetInfo`,
+  `Set-ADAccountPassword`) — verified in the field. Only password
+  history and age restrictions are waived on admin resets, not the
+  filters. Admin-set passwords must therefore satisfy the same rules.
+- **Machine accounts are exempt.** Computer (and trust) account names
+  end with `$`; the filter returns `TRUE` for them immediately — before
+  any frame is sent to the service. Windows manages their passwords
+  itself (random ~120-character blobs rotated every 30 days) which
+  would fail almost any rule set. The service additionally short-circuits
+  `$`-accounts to ACCEPT (defense in depth). Consequence to keep in
+  mind: a *user* account whose sAMAccountName ends with `$` would be
+  exempted from the rules as well — AD blocks `$` names for users via
+  the GUI, but PowerShell/ADSI can create them; keep `$` names out of
+  your user provisioning.
 - All logic lives in the service, which runs on every writable DC.
 
 ---
@@ -90,6 +110,7 @@ time they are compiled into the condition of the referencing rule
 | Value | Type | becomes |
 |---|---|---|
 | `MinLength` | REG_DWORD | `PwdMinLen(<n>)` |
+| `MinBits` | REG_DWORD | `PwdMinBits(<n>)` |
 | `RequireUpper` | REG_DWORD (1) | `PwdMatch("[A-Z]")` |
 | `RequireLower` | REG_DWORD (1) | `PwdMatch("[a-z]")` |
 | `RequireDigit` | REG_DWORD (1) | `PwdMatch("[0-9]")` |
@@ -102,7 +123,7 @@ rule stays active with its own condition terms only.
 
 ### 2.4 Banned patterns (`NotLike`)
 
-Path: `HKLM\SOFTWARE\madeByDast\patterns\<group>\<freely chosen name>`
+Path: `HKLM\SOFTWARE\madeByDast\ADpassSvc\patterns\<group>\<freely chosen name>`
 
 | | |
 |---|---|
@@ -112,7 +133,11 @@ Path: `HKLM\SOFTWARE\madeByDast\patterns\<group>\<freely chosen name>`
 
 `NotLike("G")` is TRUE as long as **none** of the patterns in group G appears
 in the password. A hit → rule condition FALSE → reject; the event log names
-the value as the reason.
+the value as the reason. A group that does not exist under
+`HKLM\SOFTWARE\madeByDast\ADpassSvc\patterns` contains no patterns — `NotLike(G)` is
+then silently TRUE, and the rule scan ("Check rules") does not validate
+NotLike group names. Make sure the pattern keys are deployed with the
+rules that reference them.
 
 ### 2.5 Cache (managed by the service)
 
@@ -219,6 +244,7 @@ after that the GUID form is what is evaluated and cached.
     PwdMatch(rx)     =  Search(Pwd, rx)              (case-sensitive)
     PwdNotMatch(rx)  =  ¬Search(Pwd, rx)             (case-sensitive)
     PwdMinLen(n)     =  UTF8Length(Pwd) >= n
+    PwdMinBits(n)    =  Estimate(Pwd) >= n           (see 3.6.1)
     NotLike(G)       =  ¬∃ (name,rx) ∈ Patterns(G) : Search_ci(Pwd, rx)
     NameNotIn(s)     =  ¬Contains_ci(Pwd, Name_s)   (only if |Name_s| >= 3)
 
@@ -227,6 +253,35 @@ after that the GUID form is what is evaluated and cached.
   (`PwdMatch("^[A-Z]")`) while QWERTZ bans are case-insensitive.
 - Passwords are UTF-8 internally; `PwdMinLen` counts bytes. For ASCII this
   makes no difference; umlauts count 2 bytes.
+
+#### 3.6.1 The `PwdMinBits` strength estimate
+
+`PwdMinBits(n)` compares the password against a deterministic,
+dictionary-free estimate of attack cost ("bits"), in the spirit of
+zxcvbn but simplified to stay auditable and fast (O(length), no libm):
+
+1. **Pool**: the character-class mix of the password determines the
+   alphabet size P — lowercase 26, uppercase 26, digits 10, everything
+   else (including spaces) 33 per distinct non-ASCII/punctuation class as
+   a flat block. Raw cost = `E · log2(P)` where the **effective length**
+   `E = min(length, 2 · distinct bytes)` — passwords built from few
+   distinct characters (`uu HH uu HH uu`, `uuuu Hhhh …`) cannot buy
+   length with repetition.
+2. **Deductions** (each removes whole characters' worth of entropy):
+   - a run of k identical characters (k ≥ 3) costs (k−2) characters,
+   - an ascending/descending alphabet or digit run of length k ≥ 3
+     (`abc`, `3456`) costs (k−2) characters,
+   - a keyboard walk over QWERTZ/QWERTY rows (both layouts, both
+     directions) of length k ≥ 4 costs (k−3) characters,
+   - each embedded year 1900–2099 (max. 2) costs 6 bits.
+3. The result is floored at 0. Reference values (as measured by the
+   selftest): `uu HH uu HH uu` → 38, `qwertyuiop` → 14, `Password123!` →
+   72, random 16 mixed → ~105, `Das ist ein echter Satz!` → 153.
+
+Limitations: there is **no wordlist** — `Password123!` still estimates 72
+bits; banned words/sequences belong into `patterns\<group>` + `NotLike`
+(section 2.4). The estimate is byte-based (UTF-8), non-ASCII characters
+count into the "other" pool.
 
 ### 3.7 Ties
 
@@ -301,6 +356,7 @@ reach the regex as `\d`. Recommendation: just write `\d`.
 | `PwdMatch("<regex>")` | regex | password | regex is found in the password |
 | `PwdNotMatch("<regex>")` | regex | password | regex is **not** found |
 | `PwdMinLen(<n>)` | number ≤ 65535 | password | UTF-8 length ≥ n |
+| `PwdMinBits(<n>)` | number | password | strength estimate (3.6.1) ≥ n |
 | `NotLike("<group>")` | pattern group | password | none of the group's patterns occurs |
 | `NameNotIn("account")` / `NameNotIn("fullname")` | subject | password | password does not contain the account/display name (names < 3 characters are ignored) |
 
@@ -696,7 +752,9 @@ Windows Registry Editor Version 5.00
 ### S8 — Keyboard walks and digit sequences (NotLike group "common")
 
 NIST 800-63B §5.1.1.2 requires blocklists including "repetitive or
-sequential characters". Our NotLike group implements that:
+sequential characters". Our NotLike group implements that (a ready-made,
+finer-grained keyboard group ships in `examples/identitaetsklassen.reg`
+as `patterns\keyboard` — 4-character windows of both layouts):
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -968,9 +1026,16 @@ classes, separated by weight (technical 100 > administrative 90 > personal 10):
 
 | Rule | Accounts | Requirement |
 |---|---|---|
-| 01 (W=100) | `NOT IsMemberOf("Domain Users") AND NOT IsMemberOf("Domain Admins")` — service accounts removed from Domain Users | Policy `technical`: `PwdMinLen(24)` + all 4 character classes |
-| 02 (W=90) | `IsMemberOf("Domain Admins")` | Policy `administrative`: `PwdMinLen(16)` + all 4 classes |
-| 03 (W=10) | `IsMemberOf("Domain Users")` — everyone else | either a sentence (`PwdMinLen(16)` + at least one space) or a word sequence of 5–6 words (`PwdMatch("^(\S+ ){4}\S+$")` / `{5}`), **and** any 2 of the 4 character classes |
+| 01 (W=100) | `NOT IsMemberOf("Domain Users") AND NOT IsMemberOf("Domain Admins")` — service accounts removed from Domain Users | Policy `technical`: `PwdMinLen(24)` + all 4 character classes + `PwdMinBits(60)` |
+| 02 (W=90) | `IsMemberOf("Domain Admins")` | Policy `administrative`: `PwdMinLen(16)` + all 4 classes + `PwdMinBits(60)` |
+| 03 (W=10) | `IsMemberOf("Domain Users")` — everyone else | either a sentence (`PwdMinLen(16)` + at least one space) or a word sequence of 5–6 words with ≥3 characters per word and total length ≥ 20, **and** any 2 of the 4 character classes; policy `personal` adds `PwdMinBits(60)` |
+
+All three rules additionally carry `NotLike("keyboard")` — the
+`patterns\keyboard` group ships 4-character windows of the QWERTZ and
+QWERTY rows (including the number row); `"erty"` is deliberately absent
+(it occurs inside real words such as "Liberty!"). Note the deployment
+coupling from section 2.4: import `patterns\keyboard` together with the
+rules.
 
 The "any 2 of 4" is expressed as OR over all six pairs of
 `[A-Z]`, `[a-z]`, `[0-9]` and the special-character class
@@ -984,10 +1049,12 @@ the technical class, remove them from `Domain Users` (their remaining
 groups don't matter: NOT both conditions decide). Test:
 
     harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "Das ist ein Satz!"
-    harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "alpha beta gamma delta epsilon"
+    harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "uu HH uu HH uu"
+    harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --patterns "keyboard:qwer=1;keyboard:hjkl=1" --pwd "korrekt pferd batterie schrauben lampe8"
 
-(first TRUE — sentence with upper+lower+special; second FALSE — 5 words but
-only 1 of 4 classes).
+(first TRUE — sentence with upper+lower+special; second FALSE — 5 junk
+words, fails the ≥3-chars-per-word and ≥20-chars gates and the 60-bit
+estimate; third FALSE — hjkl keyboard walk).
 
 ---
 
@@ -1092,6 +1159,12 @@ values (the comparison is case-insensitive).
                               (--oumap resolves KnownOU nice names at parse time,
                                --guidmap resolves GUIDs to DNs at evaluation time)
     harness validate <account> <fullname> <pwd> [set|change]   pipe test (service running)
+    harness changepw <account> <old password> <new password>
+                              real password change via NetUserChangePassword
+                              (must run on the DC) - passes the genuine
+                              LSASS password filter; on failure prints the
+                              NetAPI status and, for restriction errors,
+                              where to find the rule reason in the event log
     harness dll <account> <fullname> <pwd> [set|change] [--dll P]  LSASS mock
     harness pipe validate <account> <fullname> <pwd> [set]     pipe test (as `validate`)
     harness pipe raw <preset>                      malformed frame presets:

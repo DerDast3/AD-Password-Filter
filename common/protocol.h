@@ -48,4 +48,9 @@ int adp_frame_parse(const uint8_t *buf, uint32_t len, adp_frame_header *hdr,
                     const uint8_t **payload, uint32_t *payload_len);
 int adp_frame_header_check(const uint8_t *buf, uint32_t len, adp_frame_header *hdr);
 
+int adp_payload_split(const uint8_t *payload, uint32_t payload_len,
+                      uint32_t account_len, uint32_t fullname_len, uint32_t pwd_len,
+                      uint16_t **out, uint16_t **account, uint16_t **fullname,
+                      uint16_t **password);
+
 #endif

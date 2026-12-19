@@ -1,5 +1,6 @@
 #include "protocol.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static void put32(uint8_t *p, uint32_t v)
@@ -111,5 +112,51 @@ int adp_frame_parse(const uint8_t *buf, uint32_t len, adp_frame_header *hdr,
         return -1;
     *payload = buf + ADPASS_HEADER_SIZE;
     *payload_len = hdr->payload_len;
+    return 0;
+}
+
+int adp_payload_split(const uint8_t *payload, uint32_t payload_len,
+                      uint32_t account_len, uint32_t fullname_len, uint32_t pwd_len,
+                      uint16_t **out, uint16_t **account, uint16_t **fullname,
+                      uint16_t **password)
+{
+    uint16_t *buf;
+    uint32_t n, i, k;
+
+    if (!out || !account || !fullname || !password)
+        return -1;
+    *out = NULL;
+    *account = NULL;
+    *fullname = NULL;
+    *password = NULL;
+    if (payload_len > 0 && !payload)
+        return -1;
+    if (payload_len != account_len + fullname_len + pwd_len)
+        return -1;
+    if ((account_len % 2) || (fullname_len % 2) || (pwd_len % 2))
+        return -1;
+
+    n = payload_len / 2;
+    buf = (uint16_t *)malloc(((size_t)n + 3) * sizeof(uint16_t));
+    if (!buf)
+        return -1;
+    k = 0;
+    for (i = 0; i < account_len / 2; i++)
+        buf[k++] = (uint16_t)(payload[2 * i] | (payload[2 * i + 1] << 8));
+    buf[k++] = 0;
+    for (i = 0; i < fullname_len / 2; i++)
+        buf[k++] = (uint16_t)(payload[(account_len + 2 * i)] | (payload[account_len + 2 * i + 1] << 8));
+    buf[k++] = 0;
+    for (i = 0; i < pwd_len / 2; i++)
+        buf[k++] = (uint16_t)(payload[(account_len + fullname_len + 2 * i)] |
+                              (payload[account_len + fullname_len + 2 * i + 1] << 8));
+    buf[k] = 0;
+
+    *out = buf;
+    *account = buf;
+    if (fullname_len)
+        *fullname = buf + account_len / 2 + 1;
+    if (pwd_len)
+        *password = buf + account_len / 2 + 1 + fullname_len / 2 + 1;
     return 0;
 }

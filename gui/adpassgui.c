@@ -62,6 +62,7 @@ typedef struct {
 typedef struct {
     char name[64];
     uint32_t minlength;
+    uint32_t minbits;
     int upper, lower, digit, special, forbidacc, forbidfull;
 } GUI_POLICY;
 
@@ -452,6 +453,9 @@ static void gui_load_all(void)
                 snprintf(p->name, sizeof(p->name), "%.63ls", name);
                 if (RegQueryValueExW(pk, L"MinLength", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
                     p->minlength = v;
+                size = sizeof(DWORD);
+                if (RegQueryValueExW(pk, L"MinBits", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS && type == REG_DWORD)
+                    p->minbits = v;
                 size = sizeof(DWORD);
                 p->upper = RegQueryValueExW(pk, L"RequireUpper", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS ? v != 0 : 0;
                 size = sizeof(DWORD);
@@ -846,6 +850,10 @@ static int gui_validate(char *err, size_t errsz)
             snprintf(err, errsz, "policy %s: MinLength > 65535", g_policies[i].name);
             return -1;
         }
+        if (g_policies[i].minbits > 1024) {
+            snprintf(err, errsz, "policy %s: MinBits > 1024", g_policies[i].name);
+            return -1;
+        }
     }
     for (i = 0; i < g_ngroups; i++) {
         for (k = 0; k < g_groups[i].n; k++) {
@@ -939,6 +947,7 @@ static void reg_write_all(void)
                     continue;
             }
             reg_write_dword(pk, L"MinLength", g_policies[i].minlength);
+            reg_write_dword(pk, L"MinBits", g_policies[i].minbits);
             reg_write_dword(pk, L"RequireUpper", g_policies[i].upper ? 1 : 0);
             reg_write_dword(pk, L"RequireLower", g_policies[i].lower ? 1 : 0);
             reg_write_dword(pk, L"RequireDigit", g_policies[i].digit ? 1 : 0);
@@ -1148,6 +1157,7 @@ static void policies_load_ui(int idx)
     g_suppressEdit = 1;
     if (idx < 0 || idx >= g_npolicies) {
         set_edit_utf8(g_tabWnd[1], IDC_P_MINLEN, "");
+        set_edit_utf8(g_tabWnd[1], IDC_P_MINBITS, "");
         CheckDlgButton(g_tabWnd[1], IDC_P_UPPER, BST_UNCHECKED);
         CheckDlgButton(g_tabWnd[1], IDC_P_LOWER, BST_UNCHECKED);
         CheckDlgButton(g_tabWnd[1], IDC_P_DIGIT, BST_UNCHECKED);
@@ -1160,6 +1170,9 @@ static void policies_load_ui(int idx)
         set_edit_utf8(g_tabWnd[1], IDC_P_MINLEN, "");
         _snwprintf(w, 32, L"%u", p->minlength);
         SetWindowTextW(Dlg(1, IDC_P_MINLEN), w);
+        set_edit_utf8(g_tabWnd[1], IDC_P_MINBITS, "");
+        _snwprintf(w, 32, L"%u", p->minbits);
+        SetWindowTextW(Dlg(1, IDC_P_MINBITS), w);
         CheckDlgButton(g_tabWnd[1], IDC_P_UPPER, p->upper ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(g_tabWnd[1], IDC_P_LOWER, p->lower ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(g_tabWnd[1], IDC_P_DIGIT, p->digit ? BST_CHECKED : BST_UNCHECKED);
@@ -1180,6 +1193,8 @@ static void policies_save_ui(int idx)
     p = &g_policies[idx];
     if (get_edit_uint(g_tabWnd[1], IDC_P_MINLEN, &v) == 0)
         p->minlength = v;
+    if (get_edit_uint(g_tabWnd[1], IDC_P_MINBITS, &v) == 0)
+        p->minbits = v;
     p->upper = IsDlgButtonChecked(g_tabWnd[1], IDC_P_UPPER) == BST_CHECKED;
     p->lower = IsDlgButtonChecked(g_tabWnd[1], IDC_P_LOWER) == BST_CHECKED;
     p->digit = IsDlgButtonChecked(g_tabWnd[1], IDC_P_DIGIT) == BST_CHECKED;
@@ -1780,6 +1795,10 @@ static void gui_append_policy_terms(int ruleIdx, char *full, size_t cap)
         snprintf(term, sizeof(term), " AND PwdMinLen(%u)", p->minlength);
         strncat(full, term, cap - strlen(full) - 1);
     }
+    if (p->minbits > 0) {
+        snprintf(term, sizeof(term), " AND PwdMinBits(%u)", p->minbits);
+        strncat(full, term, cap - strlen(full) - 1);
+    }
     if (p->upper) {
         strncat(full, " AND PwdMatch(\"[A-Z]\")", cap - strlen(full) - 1);
     }
@@ -1954,6 +1973,15 @@ static INT_PTR CALLBACK policies_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 uint32_t v;
                 if (get_edit_uint(h, IDC_P_MINLEN, &v) == 0 && g_selPolicies >= 0 &&
                     g_selPolicies < g_npolicies && v == g_policies[g_selPolicies].minlength)
+                    break;
+                MarkDirty();
+            }
+            break;
+        case IDC_P_MINBITS:
+            if (HIWORD(wp) == EN_CHANGE) {
+                uint32_t v;
+                if (get_edit_uint(h, IDC_P_MINBITS, &v) == 0 && g_selPolicies >= 0 &&
+                    g_selPolicies < g_npolicies && v == g_policies[g_selPolicies].minbits)
                     break;
                 MarkDirty();
             }

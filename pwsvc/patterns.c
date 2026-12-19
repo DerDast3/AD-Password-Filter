@@ -10,7 +10,7 @@
 #include "events.h"
 #include "messages.h"
 
-#define ADP_PATTERNS_ROOT L"SOFTWARE\\madeByDast\\patterns"
+#define ADP_PATTERNS_ROOT L"SOFTWARE\\madeByDast\\ADpassSvc\\patterns"
 #define ADP_MAX_PATTERNS 512
 
 typedef struct {

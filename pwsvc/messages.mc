@@ -1,4 +1,4 @@
-MessageIdTypedef=WORD
+MessageIdTypedef=DWORD
 
 SeverityNames=(Success=0x0:STATUS_SEVERITY_SUCCESS
 Informational=0x1:STATUS_SEVERITY_INFORMATIONAL
@@ -64,4 +64,10 @@ MessageId=0x010A Severity=Informational
 SymbolicName=ADP_MSG_KNOWNOU
 Language=English
 Known OU mappings reloaded: %1
+.
+
+MessageId=0x010B Severity=Informational
+SymbolicName=ADP_MSG_ACCEPT
+Language=English
+Password for account %1 accepted (%2)
 .

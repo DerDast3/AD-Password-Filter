@@ -8,6 +8,29 @@
 #include <string.h>
 
 #define ADPASS_SAFE_PAYLOAD_MAX (ADPASS_MAX_PAYLOAD - 1024u)
+#define ADP_DLL_MSG_INTERNAL 0xC0000106u
+#define ADP_DLL_MSG_ACCEPT 0x4000010Bu
+
+static HANDLE g_event_source = NULL;
+
+static void dll_event(WORD type, DWORD id, const wchar_t *a, const wchar_t *b)
+{
+    const wchar_t *strings[2];
+    WORD n = 0;
+
+    if (!g_event_source)
+        return;
+    if (a)
+        strings[n++] = a;
+    if (b)
+        strings[n++] = b;
+    ReportEventW(g_event_source, type, 0, id, NULL, n, 0, strings, NULL);
+}
+
+static void dll_event_log(const wchar_t *msg)
+{
+    dll_event(EVENTLOG_ERROR_TYPE, ADP_DLL_MSG_INTERNAL, msg, NULL);
+}
 
 static int dbg_enabled(void)
 {
@@ -57,6 +80,7 @@ static void dbg_tracef(const char *fmt, ...)
 
 BOOL WINAPI InitializeChangeNotify(void)
 {
+    g_event_source = RegisterEventSourceW(NULL, L"ADpassSvc");
     if (dbg_enabled())
         dbg_trace("[dbg] dastsPwdFilter: InitializeChangeNotify");
     return TRUE;
@@ -88,13 +112,31 @@ BOOL WINAPI PasswordFilter(PUNICODE_STRING AccountName, PUNICODE_STRING FullName
 
     if (dbg_enabled()) {
         char acct[128];
+        int n;
         acct[0] = 0;
+        n = 0;
         if (al && AccountName->Buffer)
-            WideCharToMultiByte(CP_UTF8, 0, AccountName->Buffer, al / (int)sizeof(wchar_t),
-                                acct, (int)sizeof(acct) - 1, NULL, NULL);
-        acct[sizeof(acct) - 1] = 0;
+            n = WideCharToMultiByte(CP_UTF8, 0, AccountName->Buffer, al / (int)sizeof(wchar_t),
+                                    acct, (int)sizeof(acct) - 1, NULL, NULL);
+        if (n < 0)
+            n = 0;
+        acct[n] = 0;
         dbg_tracef("[dbg] dastsPwdFilter: account='%s' set=%d len=%u/%u/%u",
                    acct, SetOperation ? 1 : 0, (unsigned)al, (unsigned)fl, (unsigned)pl);
+    }
+
+    if (al >= sizeof(wchar_t) && AccountName->Buffer &&
+        AccountName->Buffer[al / sizeof(wchar_t) - 1] == L'$') {
+        if (dbg_enabled()) {
+            wchar_t wname[128];
+            size_t cn = al / sizeof(wchar_t), i;
+            for (i = 0; i < cn && i < 127; i++)
+                wname[i] = AccountName->Buffer[i];
+            wname[i] = 0;
+            dbg_tracef("[dbg] dastsPwdFilter: machine account -> TRUE (exempt)");
+            dll_event(EVENTLOG_INFORMATION_TYPE, ADP_DLL_MSG_ACCEPT, wname, L"machine account");
+        }
+        return TRUE;
     }
 
     payload_len = adp_payload_len(al, fl, pl);
@@ -117,19 +159,26 @@ BOOL WINAPI PasswordFilter(PUNICODE_STRING AccountName, PUNICODE_STRING FullName
     if (adp_frame_build(ADPASS_MSG_VALIDATE, SetOperation ? ADPASS_FLAG_SET_OPERATION : 0u,
                         al, fl, pl, payload, payload_len,
                         buf, ADPASS_HEADER_SIZE + payload_len, &frame_len) == 0) {
+        uint32_t perr = 0;
         if (dbg_enabled())
             dbg_tracef("[dbg] dastsPwdFilter: frame built (%u bytes), calling pipe client", (unsigned)frame_len);
-        if (adp_pipe_call(buf, frame_len, &verdict) == 0) {
+        if (adp_pipe_call(buf, frame_len, &verdict, &perr) == 0) {
             result = verdict_to_result(verdict);
             if (dbg_enabled())
                 dbg_tracef("[dbg] dastsPwdFilter: verdict=%u -> %s", (unsigned)verdict,
                            result ? "TRUE (accept)" : "FALSE (reject)");
         } else {
+            wchar_t msg[160];
             result = TRUE;
-            if (dbg_enabled()) dbg_tracef("[dbg] dastsPwdFilter: pipe call failed -> fail-open TRUE");
+            _snwprintf(msg, 160, L"password filter fail-open (os_err=%lu)", (unsigned long)perr);
+            dll_event_log(msg);
+            if (dbg_enabled())
+                dbg_tracef("[dbg] dastsPwdFilter: pipe call failed (os_err=%lu) -> fail-open TRUE",
+                           (unsigned long)perr);
         }
     } else {
         result = TRUE;
+        dll_event_log(L"password filter fail-open (frame build)");
         if (dbg_enabled()) dbg_tracef("[dbg] dastsPwdFilter: frame build failed -> fail-open TRUE");
     }
 

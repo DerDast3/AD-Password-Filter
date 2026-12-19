@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../common/util.h"
+#include "../common/pwdstrength.h"
 
 #define ADP_MAX_TOKEN 64
 
@@ -62,7 +63,7 @@ static int ci_cmp_n(const char *a, const char *b, size_t n)
 
 static const char *func_names[] = {
     "IsMemberOf", "IsLocatedIn", "IsLocatedBelow", "PwdMatch",
-    "PwdNotMatch", "PwdMinLen", "NotLike", "NameNotIn"
+    "PwdNotMatch", "PwdMinLen", "PwdMinBits", "NotLike", "NameNotIn"
 };
 
 static void next_token(P *p)
@@ -191,6 +192,7 @@ static int func_arg_kind(int func)
     case ADP_F_NAMENOTIN:
         return 1;
     case ADP_F_PWDMINLEN:
+    case ADP_F_PWDMINBITS:
         return 2;
     default:
         return 0;
@@ -525,6 +527,15 @@ static int eval_func(adp_node *n, adp_eval_ctx *ctx, int account_only, int *resu
         *result = ctx->password && strlen(ctx->password) >= n->num;
         if (!*result)
             snprintf(ctx->reason, ADP_MAX_REASON, "PwdMinLen(%u)", (unsigned)n->num);
+        return 0;
+    case ADP_F_PWDMINBITS:
+        if (account_only) {
+            *result = 1;
+            return 0;
+        }
+        *result = ctx->password && adp_pwd_bits(ctx->password, strlen(ctx->password)) >= n->num;
+        if (!*result)
+            snprintf(ctx->reason, ADP_MAX_REASON, "PwdMinBits(%u)", (unsigned)n->num);
         return 0;
     case ADP_F_NOTLIKE: {
         const char *matched = NULL;

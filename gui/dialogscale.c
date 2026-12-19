@@ -18,7 +18,7 @@
 
 static float dsz_scale = 1.0f;
 
-static DWORD dsz_reg_dword(const wchar_t *name, DWORD def)
+static DWORD dsz_reg_dword(const wchar_t *name, DWORD def, DWORD min)
 {
     HKEY cfg = NULL;
     DWORD v = def, size = sizeof(DWORD), type;
@@ -31,16 +31,16 @@ static DWORD dsz_reg_dword(const wchar_t *name, DWORD def)
         RegSetValueExW(cfg, name, 0, REG_DWORD, (const BYTE *)&v, sizeof(DWORD));
         RegCloseKey(cfg);
     }
-    if (v < 320)
-        v = 320;
+    if (v < min)
+        v = min;
     return v;
 }
 
 void DszInit(void)
 {
-    DWORD w = dsz_reg_dword(L"DesignWidth", DSZ_REF_W_DEFAULT);
-    DWORD h = dsz_reg_dword(L"DesignHeight", DSZ_REF_H_DEFAULT);
-    DWORD fs = dsz_reg_dword(L"FontSize", 0);
+    DWORD w = dsz_reg_dword(L"DesignWidth", DSZ_REF_W_DEFAULT, 320);
+    DWORD h = dsz_reg_dword(L"DesignHeight", DSZ_REF_H_DEFAULT, 320);
+    DWORD fs = dsz_reg_dword(L"FontSize", 0, 0);
     float sx, sy;
 
     /* FontSize override: 0 (default, seeded when missing) = compute the

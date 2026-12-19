@@ -1,0 +1,56 @@
+ Windows Registry Editor Version 5.00                                                                              
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Policies\administrative]                                    
+"MinLength"=dword:00000010                                                                                    
+"RequireUpper"=dword:00000001
+"RequireLower"=dword:00000001
+"RequireDigit"=dword:00000001
+"RequireSpecial"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Policies\technical]
+"MinLength"=dword:00000018
+"RequireUpper"=dword:00000001
+"RequireLower"=dword:00000001
+"RequireDigit"=dword:00000001
+"RequireSpecial"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\01]
+"Condition"="NOT IsMemberOf(\"Domain Users\") AND NOT IsMemberOf(\"Domain Admins\")"
+"Weight"=dword:00000064
+"Policy"="technical"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\02]
+"Condition"="IsMemberOf(\"Domain Admins\")"
+"Weight"=dword:0000005a
+"Policy"="administrative"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\madeByDast\ADpassSvc\Rules\03]
+"Condition"="IsMemberOf(\"Domain Users\") AND ((PwdMinLen(16) AND PwdMatch(\" \") OR PwdMatch(\"^(\\S+ ){4}\\S+$\") OR PwdMatch(\"^(\\S+ ){5}\\S+$\")) AND (PwdMatch(\"[A-Z]\") AND PwdMatch(\"[a-z]\") OR PwdMatch(\"[A-Z]\") AND PwdMatch(\"[0-9]\") OR PwdMatch(\"[A-Z]\") AND PwdMatch(\"[&_%!#+=@~:-]\") OR PwdMatch(\"[a-z]\") AND PwdMatch(\"[0-9]\") OR PwdMatch(\"[a-z]\") AND PwdMatch(\"[&_%!#+=@~:-]\") OR PwdMatch(\"[0-9]\") AND PwdMatch(\"[&_%!#+=@~:-]\")))"
+"Weight"=dword:0000000a
+
+
+
+
+(
+    (
+     PwdMinLen(16) AND PwdMatch(" ") OR 
+     (
+      PwdMinLen(20) AND 
+      (
+       PwdMatch("^(\S{3,} ){4}\S{3,}$") OR 
+       PwdMatch("^(\S{3,} ){5}\S{3,}$")
+      )
+     )
+    ) 
+AND 
+    (
+     PwdMatch("[A-Z]") AND PwdMatch("[a-z]") OR 
+     PwdMatch("[A-Z]") AND PwdMatch("[0-9]") OR 
+     PwdMatch("[A-Z]") AND PwdMatch("[&_%!#+=@~:-]") OR 
+     PwdMatch("[a-z]") AND PwdMatch("[0-9]") OR 
+     PwdMatch("[a-z]") AND PwdMatch("[&_%!#+=@~:-]") OR 
+     PwdMatch("[0-9]") AND PwdMatch("[&_%!#+=@~:-]")
+    )
+)
+
+

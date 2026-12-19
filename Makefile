@@ -6,7 +6,7 @@ HOSTCC ?= cc
 
 CFLAGS := -O2 -Wall -Wextra -DNDEBUG -fstack-protector-strong
 WINCFLAGS := $(CFLAGS) -municode -DUNICODE -D_UNICODE
-COMMON := common/proto.c common/rex.c common/util.c
+COMMON := common/proto.c common/rex.c common/util.c common/pwdstrength.c
 
 all: build/dastsPwdFilter.dll build/ADpassSvc.exe build/harness.exe build/ADpassGui.exe build/ADpassGui.exe
 
@@ -27,10 +27,10 @@ build/dastsPwdFilter.dll: pwdfilter/pwdfilter.c pwdfilter/pipeclient.c pwdfilter
 	$(CC) $(CFLAGS) -shared -o $@ pwdfilter/pwdfilter.c pwdfilter/pipeclient.c $(COMMON) build/ver_dll.o pwdfilter/dastsPwdFilter.def -static -static-libgcc -lkernel32 -ladvapi32
 
 build/ADpassSvc.exe: pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o | build
-	$(CC) $(WINCFLAGS) -o $@ pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/knownou.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o -static -ladvapi32 -lwldap32 -lbcrypt -lkernel32 -lws2_32
+	$(CC) $(WINCFLAGS) -o $@ pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/knownou.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o -static -ladvapi32 -lwldap32 -lbcrypt -lkernel32 -lws2_32 -lnetapi32
 
 build/harness.exe: test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o | build
-	$(CC) $(WINCFLAGS) -o $@ test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o -static -ladvapi32 -lkernel32
+	$(CC) $(WINCFLAGS) -o $@ test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o -static -ladvapi32 -lkernel32 -lnetapi32
 
 build/gui.res: gui/gui.rc gui/app.manifest gui/resource.h gui/doku.rtf common/version.h | build
 	$(WINDRES) -I gui -I common -I /usr/x86_64-w64-mingw32/include gui/gui.rc -O coff -o build/gui.res

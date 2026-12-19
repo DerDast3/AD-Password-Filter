@@ -26,7 +26,8 @@ Passwörter verlassen den DC nie.
 | Pfad | Inhalt |
 |---|---|
 | `common/protocol.h`, `common/proto.c` | Pipe-Protokoll v1: Magic 0x41445031, 32-Byte-Header (magic/version/msgType/flags/accountLen/fullnameLen/pwdLen/payloadLen, LE), Payload = account‖fullname‖pwd als UTF-16LE; msgType 1=VALIDATE 2=STOP; Verdicts 0=REJECT 1=ACCEPT 2=BUSY; `adp_frame_header_check` (Header-only-Prüfung!) und `adp_frame_parse` (voll) |
-| `common/rex.h/.c` | **Eigene Regex-Engine** (~900 Zeilen, Unicode-Codepoints aus UTF-8, Backtracking-VM): Literale, `.`, `[..]`/`[^..]` inkl. Bereiche, `^ $`, `* + ?`, `{m,n}` (≤4096), `|`, `()`, `\d \D \w \W \s \S \n \r \t \xHH \uHHHH`; **keine** Backrefs/Lookahead/Lazy; REX_NOCASE (nur NotLike nutzt das); Limits REX_MAX_PROG 16384 Instruktionen, 2M Steps |
+| `common/rex.h/.c` | **Eigene Regex-Engine** (~900 Zeilen, Unicode-Codepoints aus UTF-8, Backtracking-VM): Literale, `.`, `[..]`/`[^..]` inkl. Bereiche, `^ $`, `* + ?`, `{m,n}` (≤4096, auch `{n,}` offen), `|`, `()`, `\d \D \w \W \s \S \n \r \t \xHH \uHHHH`; **keine** Backrefs/Lookahead/Lazy; REX_NOCASE (nur NotLike nutzt das); Limits REX_MAX_PROG 16384 Instruktionen, 2M Steps |
+| `common/pwdstrength.h/.c` | `adp_pwd_bits(utf8,len)` — zxcvbn-lite Passwort-Bits-Schätzung (Q8.8-Festkomma-log2-Tabelle über 15 Pool-Kombis aus L26/U26/D10/O33; effektive Länge E=min(L,2·distinct); Abzüge für Runs≥3, α/digit-Sequenzen≥3, Keyboard-Walks≥4 (5 Zeilen beide Layouts beide Richtungen), Jahre 19xx/20xx −6 max2; Floor 0); Host-getestet (Selftest-Batterie = Python-Referenz kalibriert) |
 | `common/util.c` | UTF-16↔UTF-8 (eigene Konverter), `adp_dn_endswith` (DN-Suffix mit ','-Boundary), `adp_dn_parent`, `adp_contains_ci` (ASCII-Fold) |
 | `common/sids.h` + `sids_win.c` / `sids_host.c` | `adp_sid` als **Werttyp** {len,bytes}; from_string (Win: ConvertStringSidToSid / Host: eigener Parser), from_binary, free (nur bytes!), equal; array_free für kontinuierliche Arrays |
 | `common/knowngroups_seed.h` | Geteilte Seed-Tabelle (16 Well-known-Einträge) für Dienst-INIT **und** GUI-INIT |
@@ -38,7 +39,7 @@ Passwörter verlassen den DC nie.
 | `pwsvc/knowngroups.c` | KnownGroups-INIT (seed-if-missing aus `common/knowngroups_seed.h`), Live-Reload (RegQueryInfoKey-Stamp pro Validierung → Reload + Info-Event), Resolver: Alias → RID (Domain-SID + RID) oder volle SID |
 | `pwsvc/knownou.c/.h` | KnownOUs (`KnownOUs\<nice>` = objectGUID), Live-Reload wie KnownGroups (Info-Event 0x4000010A), `ou_resolve` (CI-Name→GUID); kein Seed (site-spezifisch) |
 | `pwsvc/patterns.c` | patterns\<gruppe>\-Baum laden (regex kompiliert REX_NOCASE), Stamp-Change-Detection, `adp_patterns_check` |
-| `pwsvc/events.c` + `messages.mc` | Event-Log Quelle „ADpassSvc" (Application), Message-Table via windmc/mc; IDs: 0x40000101 STARTED, 0x40000102 STOPPED, 0x80000103 REJECT (`account/rule/reason`), 0x80000104 RULE_SKIP, 0x80000105 WEIGHT_TIE, 0xC0000106 INTERNAL, 0x80000107 PATTERNS, 0x80000108 CACHE, 0x40000109 KNOWNGROUPS, 0x4000010A KNOWNOU; **nie Passwortinhalte** |
+| `pwsvc/events.c` + `messages.mc` | Event-Log Quelle „ADpassSvc" (Application), Message-Table via windmc/mc; IDs: 0x40000101 STARTED, 0x40000102 STOPPED, 0x80000103 REJECT (`account/rule/reason`), 0x80000104 RULE_SKIP, 0x80000105 WEIGHT_TIE, 0xC0000106 INTERNAL, 0x80000107 PATTERNS, 0x80000108 CACHE, 0x40000109 KNOWNGROUPS, 0x4000010A KNOWNOU, 0x4000010B ACCEPT (nur Debug-Level 2); **nie Passwortinhalte** |
 | `gui/` | `adpassgui.c` (~2400 Zeilen), `adbrowse.c/.h` (AD-Baum-Browser: LDAP localhost, TreeView lazy Expand, Modi OU (OUs+Container selektierbar → objectGUID) und Group (Gruppen mit eigenem Icon, nur Gruppen selektierbar → objectSid); Add-Buttons mit eindeutigem `-#`-Namens-Suffix bzw. Selektion des bestehenden Eintrags bei gleichem Wert), `dialogscale.c/h`, `gui.rc` (+ `ou.ico`/`group.ico`), `resource.h`, `app.manifest` — siehe Abschnitt GUI |
 | `test/harness.c` | `selftest` (Protokoll/UTF/SID/Regex/DSL-Batterie), `regex`, `rule`, `eval` (Synthetic-Daten: --dn --groups --pwd --account --fullname --guidmap G=D;… --patterns G:rx=Name;… --domain SID), `validate` (Pipe), `dll` (**LSASS-Mock**: LoadLibrary + PasswordFilter direkt), `stop`, `mockserver` (Impostor-Pipe zum Testen der Server-Identitätsprüfung) |
 | `Makefile` | mingw-w64 Cross-Build: `make all` (dastsPwdFilter.dll, ADpassSvc.exe, harness.exe, ADpassGui.exe), `make test` (natives Host-Selftest); GUI linkt jetzt auch -lwldap32 (AD-Browser) |
@@ -53,17 +54,23 @@ Passwörter verlassen den DC nie.
 
 ```
 HKLM\SOFTWARE\madeByDast\ADpassSvc
-  Debug              DWORD  0/1 - Diagnose-Traces (live, alle Komponenten)
+  Debug              DWORD  0/1/2 - Level: 0 aus, 1 Diagnose-Traces (live,
+                     alle Komponenten), 2 = 1 + ACCEPT-Informationsevents
+                     (0x4000010B, account + rule oder "(no rule)"; Fail-open
+                     wird NICHT als ACCEPT geloggt). Achtung: Application-Log
+                     ist default von normalen Usern lesbar -> Level 2 nur
+                     temporär ( leaks Passwortwechsel-Zeitpunkte )
   MaxClients         DWORD  32      (1-1024)
   ConnectTimeoutMs   DWORD  1000    (100-60000)
   IoTimeoutMs        DWORD  2000    (100-60000)
   CacheRefreshSec    DWORD  900     (30-86400)
-  Rules\<01..N>\     Condition(REG_SZ) Weight(DWORD) Policy(REG_SZ optional)
-  Policies\<name>\   MinLength + RequireUpper/Lower/Digit/Special +
-                     ForbidAccountName/ForbidFullName (DWORDs; werden beim
-                     Laden als AND-Terme in die Condition kompiliert:
-                     MinLength→PwdMinLen(n), RequireUpper→PwdMatch("[A-Z]"),
-                     RequireSpecial→PwdMatch("[^A-Za-z0-9]"), ForbidAccountName→NameNotIn("account"))
+   Rules\<01..N>\     Condition(REG_SZ) Weight(DWORD) Policy(REG_SZ optional)
+   Policies\<name>\   MinLength + MinBits + RequireUpper/Lower/Digit/Special +
+                      ForbidAccountName/ForbidFullName (DWORDs; werden beim
+                      Laden als AND-Terme in die Condition kompiliert:
+                      MinLength→PwdMinLen(n), MinBits→PwdMinBits(n),
+                      RequireUpper→PwdMatch("[A-Z]"),
+                      RequireSpecial→PwdMatch("[^A-Za-z0-9]"), ForbidAccountName→NameNotIn("account"))
   patterns\<gruppe>\<frei>  REG_SZ regex (case-insensitive Substring)
   Patterns\<gruppe>\<frei>  REG_SZ regex (case-insensitive Substring)
   KnownGroups\<nice>  REG_SZ "RID" (nur Ziffern) oder "S-1-…" (volle SID,
@@ -98,7 +105,8 @@ DSL-Funktionen: `IsMemberOf(SID|Alias)`, `IsLocatedIn(GUID|KnownOU-Name)`
 (Parent-DN == Resolved), `IsLocatedBelow(GUID|KnownOU-Name)` (DN-Suffix,
 inkl. gleich; Name→GUID einmalig beim Regel-Laden via `adp_set_guid_resolver`,
 unbekannter Name → Parsefehler → Regel skip), `PwdMatch(rx)`,
-`PwdNotMatch(rx)`, `PwdMinLen(n)` (UTF-8-Bytes), `NotLike(gruppe)`,
+`PwdNotMatch(rx)`, `PwdMinLen(n)` (UTF-8-Bytes), `PwdMinBits(n)`
+(zxcvbn-lite-Schätzung, common/pwdstrength.c, DOKU 3.6.1), `NotLike(gruppe)`,
 `NameNotIn("account"|"fullname")` (feste Schlüsselwörter, <3 Zeichen ignoriert,
 Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
 
@@ -235,6 +243,101 @@ Falsch-Argument fällt auf account zurück). Details + 14 Szenarien: DOKU.md.
  `IDR_X RCDATA "file"` +
     `FindResourceW(..., RT_RCDATA)` - ein eigener Type-Name ("RTF") wurde
     von FindResource nicht gefunden (User-Hinweis aus der md2rtf-Session).
+27. **Payload-Split ohne NUL-Terminierung (erster DC-Praxistest!):**
+    Der Pipe-Payload ist account‖fullname‖pwd ohne Trenner; pwsvc
+    client_thread castete die Felder direkt in wchar_t* und validate_process
+    nutzte wcslen() -> lief über die Feldgrenzen: account =
+    "danielDaniel Stephanuhu" (Beweis im INTERNAL-Event-Text!), lookup
+    scheiterte IMMER -> Fail-open ACCEPT bei jeder Validierung. Zusätzlich
+    las pwd-wcslen hinter das Payload-Ende in uninitialisierten
+    64K-HeapBuffer (OOB-Read). Unter Wine unsichtbar (Lookup failt dort
+    ohnehin -> fail-open; Mock-Ruleserver parst selbst mit Längen).
+    Fix: adp_payload_split() in common/proto.c (eine Allokation, Kopie mit
+    NUL-Lücken, Endian-safe, prüft Summe/Geradzahligkeit), client_thread
+    nutzt sie, SecureZeroMemory + free danach. Selftest-Batterie
+    (u16_is-Helper für host/portable UTF-16-Vergleiche) + Achtung:
+    Test-Payloads müssen echtes UTF-16LE sein (ASCII-memcpy ist falsch!).
+28. **Event-IDs durch (WORD)-Cast trunkiert (DC-Praxistest):** mc-Header
+    mit MessageIdTypedef=WORD definiert ADP_MSG_* als `(WORD) 0xC0000106`
+    -> beim DWORD-Parameter von adp_events_log/ReportEvent truncate die
+    Severity/Facility-Bits: geloggt wurde 0x106 (Qualifiers="0" im
+    Event-XML!), Event Viewer findet die Message nicht ("The message
+    resource is present but the message was not found in the message
+    table" für ALLE Events). Die MSG00001.bin enthält die vollen 32-Bit-IDs
+    - nur der Header-Cast war falsch.     Fix: MessageIdTypedef=DWORD in
+    messages.mc -> (DWORD)-Casts im generierten messages.h.
+29. **Narrow char* als wchar_t* gecastet (REJECT-Event, DC-Praxistest):**
+    validate_process übergab `(const wchar_t *)rule->id` (char[32]!)
+    direkt an adp_events_log -> als UTF-16 gelesen: "rejected by rule
+    ㈰" (0x3230). cast-Variante der %s/Wide-Falle - audit_fmt.sh sah sie
+    nicht (prüft nur Formatstrings). Fix: widen_ascii()-Helper in pwsvc.c
+    (byteweise ASCII->wchar, ersetzt die beiden wreason-Kopierloops),
+    Regel-ID wird vor dem Loggen gewidnet. audit_fmt.sh erweitert:
+    FAIL auf `(const wchar_t*)`-Casts auf struct-Member (->id/.name/...),
+    NOTE auf Casts ohne 'w'-Namenspräfix (Konvention: UTF-16-Buffer
+    heißen w*/gw/nw/aw).
+30. **ACCEPT-Events opt-in (Debug-Level 2), DC-Praxistest 2:** User-Wunsch
+    "erfolgreiche Passwortänderungen mitloggen". Risiko-Abwägung:
+    Application-Log ist default von normalen Usern lesbar (AD loggt
+    4723/4724 ins Security-Log, admin-gated) -> Zeitpunkte von
+    Passwortwechseln wären Recon-Signal. Deshalb kein default-on:
+    `Debug` ist jetzt Level 0/1/2, Level 2 loggt ADP_MSG_ACCEPT
+    (0x4000010B) "Password for account %1 accepted (%2)" mit Rule-ID
+    oder "(no rule)". dbg_enabled() -> dbg_level() (Registry live,
+    ADPASS_DEBUG-Env geparst, clamp 0..2). Fail-open-ACCEPTs bewusst
+    NICHT als ACCEPT geloggt     (haben bereits INTERNAL-Events).
+31. **Regel-03-Lücke + PwdMinBits + keyboard-NotLike (DC-Praxistest 2):**
+    User fand "uu HH uu HH uu" (14 Zeichen, 5 Junk-Wörter) für Regel 03
+    akzeptabel-gut. Ursache: der 5-6-Wörter-Zweig hatte KEINE Längen-/
+    Wortlängen-Anforderung. Fixes: (a) Regel 03 Wort-Zweig jetzt
+    PwdMinLen(20) AND Wörter à ≥3 (`\S{3,}`); (b) neues DSL-Prädikat
+    PwdMinBits(n) (common/pwdstrength.c, zxcvbn-lite, Formel in DOKU
+    3.6.1; erst 3·distinct, nach Messung auf 2·distinct geschärft —
+    "uuuu Hhhh …" hätte mit 3·D noch 76 Bits bekommen); (c) Policy-Macro
+    MinBits (Dienst + GUI-Feld IDC_P_MINBITS 2112 + gui_append_policy_terms
+    nach MinLength); (d) examples/identitaetsklassen.reg: keyboard-Block
+    (24 4-Zeichen-Fenster beider Layouts + Zahlenreihe, "erty" bewusst
+    weggelassen — false positive "Liberty!"), alle Rules um
+    NotLike("keyboard") ergänzt, Policy personal neu (MinBits=60;
+    ursprünglich 50 geplant, Messung: "uu HH uu HH uu" = 57 Bits!).
+    Referenzwerte in DOKU 3.6.1 + Selftest. Deploy: ADpassSvc.exe +
+    ADpassGui.exe (DLL unverändert).
+32. **[REVIDIERT durch #37!] Admin-Resets umgehen Password-Filter
+    (DC-Praxistest 3):** User hängte die DLL in Notification Packages,
+    testete ADUC-Reset -> "uhu" abgelehnt ohne ADpassSvc-Event.
+    DAMALS geschlussfolgert: Resets rufen den Filter nicht. STIMMT NICHT
+    - die DLL war zu dem Zeitpunkt noch gar nicht in LSASS geladen
+    (Reboot kam erst danach). 16.12-Feldbeweis: zwei ADUC-Resets
+    (MichaelA/MichaelP) erzeugten korrekte REJECT-Events mit v3-Reasons!
+    Was bei Resets tatsächlich NICHT greift: Kennwort-Historie/-Alter.
+    Teile dieses Eintrags bleiben gültig: `harness changepw` neu
+    (NetUserChangePassword, NULL-Domain - seit MS16-2016 kein Domain-Arg
+    mehr; FormatMessageW mit netmsg.dll, Klartext-Deutung 86/1324/5,
+    SecureZeroMemory, SetConsoleOutputCP(CP_UTF8)); netapi32 in beiden
+    Build-Listen; changepw nicht in den Wine-Suiten.
+33. **Patterns-Pfad-Divergenz (DC-Praxistest 4, User-Fund):** Dienst
+    las `SOFTWARE\madeByDast\patterns`, GUI las/schrieb
+    `SOFTWARE\madeByDast\ADpassSvc\patterns` -> im GUI Patterns-Tab
+    angelegte Gruppen sah der Dienst NIE (NotLike silent TRUE, genau die
+    in DOKU 2.4 neu dokumentierte Falle). DOKU war selbst inkonsistent
+    (2.4 vs. S8-Reg-Blöcke). User-Entscheid: ALLES des Dienstes gehört
+    unter `HKLM\SOFTWARE\madeByDast\ADpassSvc`, Patterns eine Ebene
+    tiefer (`ADpassSvc\patterns`), GUI-Settings unter `ADpassGui`.
+    Fix: ADP_PATTERNS_ROOT in patterns.c auf ADpassSvc\patterns; GUI
+    zurück auf Original (APP_REG_PATTERNS + root\patterns-Lesepfad);
+    ungenutzte ADP_PATTERNS_ROOT-Define in pwsvc.c entfernt;
+    wine_e2e-Seeds + identitaetsklassen.reg + DOKU 2.4 auf den neuen
+    Pfad. Migration: alten Schlüssel `SOFTWARE\madeByDast\patterns` auf
+    dem DC löschen, .reg v3 importieren.
+34. **FontSize-Override wirkungslos (User-Fund, DC-Praxistest 4):**
+    dsz_reg_dword war generisch "lese/seede + Klemmung auf >=320"
+    (Klemmung galt DesignWidth/Height) - DszInit nutzte sie auch für
+    FontSize: 4..96 wurde zu 320 geklemmt -> Override-Check (fs>3 &&
+    fs<97) immer FALSE. Zusätzlich mäkelte der Seed-Pfad den Admin-Wert
+    bei jedem Start auf 320 um. Fix: min-Klemmung als Parameter
+    (DesignWidth/Height min=320, FontSize min=0). Wine-Verifikation:
+    FontSize=14 -> "[dbg] dsz: DIALOGEX pointsize 11 -> 14 (scale 1.27)"
+    je Template.
 11. **cl D8003 + C1083 mit /Fa-Listing**: `/Fa"build\asm\"` ist tödlich —
     der Backslash vor dem schließenden Quote wirkt als Escape, frisst das
     Quote und schluckt alle Quelldateien (D8003). Und `/Fa` kennt anders als
@@ -269,7 +372,9 @@ Pipe-Roundtrip, Registry-INIT, GUI-Rendering (Screenshots!).
 
 ## 8. Debug-Infrastruktur
 
-- `HKLM\...\ADpassSvc\Debug`=1 (live) oder `ADPASS_DEBUG=1`:
+- `HKLM\...\ADpassSvc\Debug`=Level 0/1/2 (live) oder `ADPASS_DEBUG=<n>`
+  (Level 1 = bisherige Traces; Level 2 = zusätzlich ACCEPT-Events ins
+  Application-Log — seit Session DC-Praxistest 2; Default bleibt 0):
   - Dienst: `[dbg]`-Traces auf stderr (RUN-Konsole) + OutputDebugString;
     jetzt auch **je Regel** (`rule <id> loaded|SKIPPED: <reason>`), live
     Reload (`knowngroups/knownou changed -> reparsing rules`), **Stop-Token**
@@ -432,12 +537,14 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
 
 ## 12. Aktueller Stand konkret (Stand dieses Handoffs)
 
-- **Neu in dieser Session (Registry-Beispiel + Patterns-Button):**
-  `examples/identitaetsklassen.reg` (S15): Tech 100 (NOT Domain Users AND
-  NOT Domain Admins, 24/4of4) > Admin 90 (Domain Admins, 16/4of4) >
-  Persoenlich 10 (Domain Users; Satz >=16 mit Leerzeichen ODER 5-6
-  Woerter, UND beliebige 2 von 4 Klassen). Semantik per harness eval
-  verifiziert. Patterns-Button wie oben.
+- **Neu in dieser Session (Regel-03-Härtung + PwdMinBits + keyboard):**
+  examples/identitaetsklassen.reg v2 (Wort-Zweig MinLen 20 + `\S{3,}`,
+  keyboard-NotLike auf allen Rules, Policies mit MinBits=60 inkl. neuem
+  personal), PwdMinBits-Prädikat + Policy-Macro + GUI-Policies-Tab-Feld,
+  common/pwdstrength.c (Selftest [bits]-Batterie, Python-Referenz in
+  /tmp/opencode/bits.py kalibriert), DOKU 2.3/2.4/3.6.1/4.3/S8/S15.
+  Harness-Matrix verifiziert (Junk FALSE, echte Sätze TRUE, keyboard-Hit
+  FALSE). Siehe Bug #31.
 - **Neu in dieser Session (Test-Offensive):**
   - **Gefundener + gefixter Bug:** AD-Browser-OK-Handler akzeptierte jede
     Selektion (auch bei disabled-Button, z.B. OU im Group-Modus via
@@ -488,3 +595,355 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
   RTF-Ansicht). Build vom 08.12. 17:59, alle Suiten gruen, GitHub-
   Release-Assets = dieser Stand.
 
+35. **Listener-Gap-Race (DC-Praxistest 4):** accept-Loop erstellte die
+    nächste Pipe-Instanz erst NACH CreateThread (4MB-Stack, ms-Fenster)
+    -> CreateFileW im DLL-Client traf ERROR_FILE_NOT_FOUND -> SOFORT
+    fail-open ohne Retry (Retry gab es nur bei ERROR_PIPE_BUSY).
+    Symptom im Feld: "SüßeÖle!2026x" (13 Zeichen, REJECT-würdig) wurde
+    TROTZ logged REJECT geändert - verdict ging verloren. Fix (Server):
+    nächste Instanz wird SOFORT nach ConnectNamedPipe-Wake erstellt,
+    VOR Semaphor/Thread (listener_create_instance-Helper); DLL
+    unverändert -> kein Reboot nötig. e2e: B2b 30 serielle validates
+    gegen den echten Dienst, alle müssen Verdict liefern (Gap-Detektor,
+    vorher "pipe call failed").
+36. **DLL-Diagnostik + Härtung (DC-Praxistest 5):** (a) dbg-Trace im
+    pwdfilter terminierte den acct-Buffer nach WideCharToMultiByte nicht
+    (explizite Länge statt -1) -> Müll-Zeichen im Trace
+    ("MichaelA▒#▒W▒"). Fix: Rückgabewert als Terminierungsindex.
+    (b) adp_pipe_call Signatur um uint32_t *err_out erweitert (OS-Error
+    an jedem Fail-Punkt captured; ADP_PIPE_ERR_IO_TIMEOUT-Sentinel für
+    Write/Read-Timeouts; Identity-Check-Fail = ERROR_ACCESS_DENIED);
+    Traces zeigen jetzt "pipe call failed (os_err=N)". (c) Client-Retry
+    bei ERROR_FILE_NOT_FOUND (2× Sleep(20)) - belt-and-suspenders zum
+    Server-Fix #35. harness validate/druckt os_err mit. Hintergrund:
+    changepw->LSASS-DLL fail-openete zweimal ohne Event-Spur, während
+    validate+dll-mode 10×/1× korrekt REJECT lieferten - LSASS-Kontext-
+    Rätsel, Auflösung via DebugView (os_err!) + neuer DLL (Reboot
+    nötig, da LSASS die DLL nur beim Boot lädt).
+37. **LSASS-Diagnostik ins Event-Log + DebugView/PPL-Erkenntnis
+    (DC-Praxistest 5):** (a) DebugView zeigt aus LSASS NICHTS - LSASS
+    ist PPL (WinTcb), OutputDebugString kommt über die Schutzgrenze
+    nicht durch; die gesamte DLL-Diagnostik war im LSASS-Kontext
+    blind (erklärt, warum der Fail-open nie direkt beobachtbar war).
+    (b) Feldbeweis: ADUC-Reset "1stPasswort" -> ADUC meldete ERFOLG,
+    Dienst loggte REJECT (PwdMinLen(20)) -> Fail-open am Reset-Pfad
+    reproduzierbar an der ADUC-Meldungsbox (kein DebugView nötig!).
+    (c) Fix: DLL loggt Fail-opens jetzt ins Event-Log -
+    RegisterEventSourceW("ADpassSvc") in InitializeChangeNotify
+    (Handle prozesslebenslang), ReportEventW mit ADP_MSG_INTERNAL
+    (0xC0000106, hardcoded in pwdfilter.c - messages.mc beachten bei
+    Änderungen), Text "password filter fail-open (os_err=N)" bzw.
+    "(frame build)"; nie Passwortinhalte. EventMessageFile zeigt aufs
+    Service-EXE -> Message-Table auflösbar, egal wer reportet.
+    (d) DOKU/INSTALL-Korrektur: #32-Fehldiagnose revidiert (siehe
+    dort). Nächster Schritt: DLL deployen + Reboot -> ADUC-Reset
+    reproduzieren -> os_err aus dem Event-Log lesen (2=Pipe fehlt/Gap,
+    5=Identity/DACL im LSASS-Kontext, 0x40000001=Timeout).
+38. **Maschinenkonto-Ausnahme (User-Fund, Computer-Account.txt):**
+    Computer-/Trust-Accounts (Name endet auf `$`) bekommen von Windows
+    120-Zeichen-Zufallspasswörter (30-Tage-Rotation, teils NULL-Bytes)
+    - ohne Ausnahme: Frame pro Rollover -> Service-Lookup -> REJECT-
+    Event-Spam + Fail-open. Fix zwei-stufig: (a) DLL early-TRUE in
+    PasswordFilter VOR Frame-Bau (kein Pipe-Call, kein Fail-open-Risiko,
+    Length-basiert kein wcslen - UNICODE_STRING ist nicht terminiert!),
+    (b) Service-Short-Circuit in validate_process (wcslen auf den
+    terminierten Account, ACCEPT ohne Lookup/Event) als defense in
+    depth. LDAP/NetUserGetInfo-Verifizierung bewusst ABGELEHNT
+    (LSASS-Hänger-Risiko; Restfall "User mit $-Name" = dokumentierter
+    Caveat: ADUC blockt $-Namen, PowerShell nicht). e2e: B2 machine-
+    account-Checks (verdict ACCEPT + exempt-trace im Service-Log).
+39. **Verdict-Verlust in-flight (DC-Praxistest 6, Struktur-Fix
+    implementiert - Feldverifikation offen):** Muster über alle
+    Feldbeobachtungen: validate/dll (LSASS IDLE) -> Verdict fließt
+    IMMER; changepw/ADUC-Reset (Passwortoperation IN-FLIGHT im LSASS)
+    -> Verdict verloren (Dienst evaluiert korrekt und loggt REJECT,
+    LSASS ändert trotzdem). A/B "frisch vs. langlaufend" WIDERLEGT
+    (17.12: frischer Dienst, 25s alt -> fail-open). Theorie: der
+    Dienst ruft pro Validierung LsaLookupNames2 (LSA-RPC in den
+    blockierten LSASS, SAM-Domänen-Lock des laufenden Vorgangs) und
+    ldap_bind_s(NEGOTIATE) (SSP -> LSA/KDC im LSASS) - beides kann
+    auf den Lock stoßen, blockiert >2s, DLL-Client-Timeout (2s) ->
+    Fail-open; die blockierte Abfrage läuft zu Ende und loggt den
+    REJECT (korrekte Daten!). Fix implementiert: (a) Connection-Pool
+    in adquery.c (persistente, gebundene LDAP-Verbindung unter
+    CRITICAL_SECTION, lazy-init-3-Zustands-Muster; Rebind bei
+    Transportfehler mit je einem Retry; Host-Wechsel via
+    adq_set_ldap_host droppt die Verbindung; defaultNamingContext
+    gecacht pro Verbindung), (b) adq_lookup_account_ldap: EINE
+    pooled Suche (sAMAccountName/UPN, W-Varianten, RFC4515-Escape)
+    liefert objectSid+DN+tokenGroups - LsaLookupNames2 RAUS aus dem
+    Hot-Pfad (bleibt nur als GUI-Fallback), DN jetzt W->UTF-8 ohne
+    CP_ACP-Umweg, (c) pwsvc validate_process nutzt sie + [dbg]
+    Schritt-Traces mit Dauern ("validate: lookup N ms"). Deploy:
+    nur     ADpassSvc.exe (kein Reboot!) -> Messreihe 12x changepw
+    (Erwartung 0/12 fail-open) -> dann die offene Frage: setzt
+    Windows den Verdict am ADUC-Reset-Pfad durch, wenn er pünktlich
+    ankommt? (14.12 17:52: ja, 1324!).
+42. **Regression im #39-Refactor (DC-Praxistest 7, sofort gefunden):**
+    adq_lookup_account_ldap behandelte den WIDE-account als UTF-8
+    (adp_utf8_to_utf16((const char*)account, wcslen...)) -> "MichaelA"
+    wurde zu "M" + Müll -> Filter (sAMAccountName=M) -> kein Eintrag ->
+    lookup failed -> Fail-open mit sauberem INTERNAL-Event (User-Feld:
+    Event 262 + "password changed"). Zusätzlich hätte der Roundtrip
+    IMMER scheitern müssen (adp_utf16_to_utf8(..., &acc8, NULL) mit
+    NULL out_len). Fix: direktes adp_utf16_to_utf8(account) -> acc8,
+    acc16 entfällt; Klassen-Suche über die Codebasis: keine weiteren
+    Wide/Narrow-Reinterpretationen auf account-Parametern. Deploy:
+    Deploy: ADpassSvc.exe, kein Reboot.
+43. **err=-3 + Rolling Renewal (DC-Praxistest 8):** Erster Feldlauf
+    mit Diagnostik: ADUC-Reset -> 262 "account lookup failed (err=-3)"
+    = KEINE LDAP-VERBINDUNG (adq_conn_get_locked NULL) - der erste
+    Bind läuft während der in-flight-Operation (Rekursions-Fenster
+    bestätigt am schwächsten Punkt). Fix-Bündel: (a) Eager-Connect
+    adq_init() im service_init (Bind beim Start, lsass idle),
+    (b) adq_set_dbg()-Callback (pwsvc registriert svc_dbg_write ->
+    alle adquery-Traces landen im Feld-Logfile), Traces mit LDAP-
+    Returncodes an ldap_init/connect/bind_s/rootDSE/search, (c)
+    ROLLING RENEWAL (User-Idee): Hintergrund-Thread baut alle 300s
+    eine FRISCHE Verbindung AUSSERHALB der Sperre (bind muss nicht in
+    den Validierungspfad) und swappt sie ein - die aktive Verbindung
+    ist nie älter als 5 min (AD-Idle-Disconnect 15 min nie erreicht,
+    tote Verbindungen werden außerhalb des Validierungsfensters
+    ersetzt). Kein echter N-Pool: Serialisierung reicht bei
+    menschlicher Passwort-Rate, Rolling deckt Resilienz ab.
+    Verifikation: make all 0 W, Selftest, e2e, GUI-Suite, audit.
+44. **rootDSE instant-fail + NC-Fallback (DC-Praxistest 9):**
+    Logfile-Zeitstempel beweisen: rootDSE-Lesung scheitert INSTANT
+    (gleiche ms wie connect+bind OK) auch beim Dienststart mit IDLE
+    lsass - kein Lock/Rekursions-Fall, sondern Kontext-Quirk (Dienst
+    bindet als LocalSystem/Maschinenkonto, GUI im Admin-Kontext
+    funktioniert an derselben Codeline; Kandidat: LDAP-Signing-
+    Anforderung 0x2024 auf 389 für authentifizierte Ops). Folge:
+    NC-Lesefail -> Verbindung gedroppt -> Hot-Pfad ohne Verbindung
+    -> err=-3-Kreis (der eigentliche Verdict-Verlust!). Fix:
+    (a) granulare rootDSE-Traces (search rc + ldap_err2string, no
+    entry, attribute missing), (b) NC-FALLBACK ohne LDAP:
+    GetComputerNameEx(DnsDomain) -> DC=a,DC=b,DC=c (gecacht) - die
+    Verbindung wird bei rootDSE-Fail NICHT mehr gedroppt (NC ist ein
+    Such-Parameter, kein Verbindungsmerkmal), (c) Renewal nutzt
+    denselben Fallback, (d) Logfile-CRLF (Notepad). offene Stufen
+    je nach nächstem Feldlauf: FQDN statt localhost als Service-Host,
+    LDAPS/636 oder LDAP_OPT_SIGN bei 0x2024. psexec -s GUI-Test
+    (SYSTEM-Kontext-Diskriminator) vom User vorgeschlagen/ausstehend.
+46. **FQDN als Service-LDAP-Host (DC-Praxistest 10, DIE Lösung):**
+    Beweiskette: (a) psexec-Experiment - GUI als SYSTEM via FQDN
+    (DsGetDcName) funktioniert, (b) Dienst als LocalSystem via
+    "localhost" -> LDAP_OPERATIONS_ERROR (0x1) INSTANT auf JEDE
+    Suche, auf FRISCHEN Verbindungen, Retry inklusive (4 Events +
+    Logfile-Zeilen belegt), (c) Kontext ausgeschlossen (beide SYSTEM),
+    Timing ausgeschlossen (idle, instant) -> einziger verbleibender
+    Unterschied: localhost hat kein gültiges SPN ("ldap/localhost"
+    existiert nicht) -> Negotiate-Bind auf Loopback landet
+    eingeschränkt/anonymous -> jede authentifizierte Operation ->
+    OPERATIONS_ERROR. Fix: service_init setzt den LDAP-Host auf den
+    eigenen FQDN (GetComputerNameEx(ComputerNameDnsHostname), UTF-8,
+    "localhost" als Fallback), vor adq_init() -> Eager-Connect baut
+    gegen den FQDN. Bonus-Verifikation im Feld: die granularen
+    rootDSE-Zeilen sollten mit sauberer Session endlich feuern
+    geplanten rootDSE-Zeilen endlich feuern (kollabiert das Mystery)
+    oder rootDSE bleibt quirky und der Fallback-NC trägt weiter. Deploy:
+    nur ADpassSvc.exe, kein Reboot. 50. **IID-Korrektur (DC-Praxistest
+    13, User-Fund):** Erster ADSI-Feldlauf: E_NOINTERFACE (0x80004002)
+    am rootDSE-Bind - User-Registry-Check entlarvte die Ursache:
+    {FD825B31-...} war NICHT registriert, {FD8256D0-FD15-11CE-ABC4-
+    02608C9E7553} = IADs (mit ProxyStub) WAR es. Beide Hand-IIDs waren
+    falsch (Errat-Fehler), korrigiert nach Wine-IDL iads.idl:
+    ADQ_IID_IADs = FD8256D0-FD15-11CE-ABC4-02608C9E7553,
+    ADQ_IID_IDirectorySearch = 109BA8EC-92F0-11D0-A790-00C04FD8D5A8
+    (der Suche-Wert verifiziert in mingw-libadsiid.a als Blob
+    eca89b10f092d011a79000c04fd8d5a8). Lektion: IIDs NIE aus dem
+    Gedächtnis - Registry-Check (HKCR\Interface\<IID>) oder
+    initguid+Header. Feldlauf war sonst sauber: Lookup-Fehlschlag
+    mit ordentlichem hr-Code (0x80004002) in Event+Log = die neue
+    Diagnostik-Kette funktioniert Ende-zu-Ende. 51. **Zwei-Codesign-
+    Trennung (User-Anforderung, Firma vs. privat):** Binaries aus der
+    Firma = DigiCert-Codesign (dürfen NIE nach GitHub), Zuhause =
+    privates Certum-Authenticode (das einzige für Releases). Gate in
+    make_release.sh: PE-Certificate-Table (Data Directory 4) je Binary
+    auslesen, WIN_CERTIFICATE-Einträge nach Issuer-Markern durchsuchen
+    -> signer=Certum (OK) / DigiCert (HARD FAIL, auch ohne --force!) /
+    Certum+DigiCert (WARN: TSA-Issuer möglich, Signer ist Certum) /
+    none (FAIL: unsigniert) / unknown (FAIL). Live-Test gegen die
+    19.12-Firmen-Binaries: DigiCert erkannt -> Upload verweigert (Gate
+    funktioniert). tools/verify_sig.ps1 (Windows-Seite, vor dem
+    SFTP-Upload): Get-AuthenticodeSignature je Binary, FAIL bei
+    Status!=Valid / DigiCert / nicht-Certum. Prozess-Regel: Zuhause
+    bauen + Certum-Signieren -> verify_sig.ps1 -> SFTP -> make_release
+    (Gate bestätigt nochmals). Caveat: TSA-Issuer könnte DigiCert
+    sein (Certum+DigiCert-Warnung, kein Fail); der Signer selbst ist
+    der Gate-Kern. 46b: #46 griff ins Leere -
+    GetComputerNameEx(DnsHostname) lieferte KURZNAMEN ("adsynctarget")
+    auf diesem DC (DNS-Hostname-Registrierung unvollständig) -> SPN-
+    Problem blieb + NEU: 2.3s-DNS-Delay pro Connect (Kurzname-Auflösung,
+    direkt an der 2s-DLL-Timeout-Grenze). Fix ersetzt die Host-Kette
+    durch den GUI-BEWIESENEN Weg: DsGetDcNameA(DS_RETURN_DNS_NAME) ->
+    DomainControllerName ohne "\\" (FQDN, identisch zu
+    adbrowse_find_dc_for_domain, adbrowse.c:274); Fallbacks:
+    NetBIOS+"."+DnsDomain komponiert, dann "localhost". Includes:
+    dsgetdc.h + lm.h (NetApiBufferFree, ComputerNamePhysicalNetBIOS -
+    mingw hat kein ComputerNameNetBIOSName-Enum!). Build-Listen um
+    netapi32 erweitert (Service). 49. **Weg B: ADSI-Portierung des
+    Service-Hot-Pfads (DC-Praxistest 12, implementiert - Feldverifikation
+    offen):** Nachweis-Kette komplett: wldap32 im echten Dienstkontext
+    scheitert kontextspezifisch (LocalSystem UND NetworkService, FQDN,
+    frische Verbindungen, Sign+Seal erzwungen - alles 0x1 instant),
+    ADSI als LocalSystem-Dienst funktioniert (User-Sample bewiesen).
+    Portierung nach dem Sample-Muster: activeds.dll DYNAMISCH geladen
+    (LoadLibraryW + GetProcAddress ADsOpenObject) - Wine (kein ADSI)
+    fällt auf den wldap32-Pfad zurück -> e2e B2 bleibt grün. Neue
+    adsi_lookup_account: CoInitializeEx(MTA) pro Aufruf,
+    ADsOpenObject(LDAP://rootDSE, ADS_SECURE_AUTHENTICATION) ->
+    defaultNamingContext -> IDirectorySearch am NC (SUBTREE,
+    sAMAccountName/UPN) -> objectSid (OCTET_STRING ->
+    adp_sid_from_binary) + distinguishedName + tokenGroups (multi
+    OCTET_STRING -> SID-Array). adsi_dn_from_guid via
+    LDAP://<GUID=...>-Bind + IADs::Get(adsPath) -> DN-Extraktion.
+    ADSI-hr (echter Windows/DS-Code 0x8007xxxx) in Event+Log. IIDs
+    lokal definiert (ADQ_IID_IADs = FD825B31-DF5B-11CF-A5C4-00104A9FD77D,
+    ADQ_IID_IDirectorySearch = 109BA8EC-47F6-11D2-A29D-00C04F68EBFF -
+    mingw-libadsiid.a ist leer/ohne GUID-Daten). wldap32-Fallback
+    bleibt für GUI + Nicht-ADSI-Hosts (fresh-connect, Sign+Seal
+    bleibt). ENTFERNT: Connection-Pool, Eager-Connect, Rolling-Renewal-
+    Thread, g_conn-Apparat (ADSI öffnet pro Query frisch wie das
+    Sample - kein Verbindungszustand). pwsvc: adq_init()-Aufruf
+    entfernt. Build-Listen: Service + GUI um ole32/oleaut32 erweitert
+    (mingw -lole32 -loleaut32, MSVC ole32.lib oleaut32.lib); adquery.c
+    braucht COBJMACROS + iads.h + adshlp.h + adserr.h. WICHTIG fürs
+    Feld: Achtung Reihenfolge - LDAP://<GUID>-Pfade löst ADSI nativ;
+    adq_read_account bleibt wldap32 (nur GUI-Nutzer). Deploy: nur
+    ADpassSvc.exe. User-Hinweis: SampleServiceToReadAd.c
+    (ADSI-ADsOpenObject ADS_SECURE_AUTHENTICATION) als Weg B in der
+    Hinterhand, falls A im Feld weiterhin 0x1 liefert - das Sample
+    läuft als LocalSystem-Dienst per Design. 47. **Drei-Ebenen-
+    Fehlcode-Diagnostik (DC-Praxistest 11):** User-Feldlauf mit FQDN:
+    weiterhin rc=0x1 instant ×2, auf FQDN-Verbindungen — Host-Theorie
+    TOT (FQDN funktioniert in der GUI als SYSTEM, scheitert im
+    Dienst). Kein Umbau (ADSI/LDAPS zurückgestellt); stattdessen
+    Diagnostik auf DREI Ebenen: (a) LDAP-rc (0x1 OPERATIONS_ERROR),
+    (b) LdapGetLastError() (wldap32-thread-lokal, verdichtet
+    Netzwerk-/SSPI-Fehler), (c) GetLastError() (Win32-Ebene) —
+    in Logfile-Trace UND Event-262-Text
+    ("... (ldaprc=1 lasterr=0x… win32=0x…)"). LdapGetLastError vor
+    GetLastError gelesen (kein Clobber-Risiko). Plus externer
+    Diagnose-Plan (User-Analyse): ETW für wldap32
+    (HKLM\System\CurrentControlSet\Services\ldap\Tracing\ADpassSvc.exe
+    + logman), NetworkService-Gegenprobe (sc config obj= NetworkService)
+    zum Trennen Maschinenkonto- vs. Service-Kontext-Effekte. Deploy:
+    nur ADpassSvc.exe. 48. **Fix A: LDAP_OPT_SIGN+SEAL (DC-Praxistest
+    12):** Drei-Ebenen-Befund war entscheidend: win32=0x0 + instant
+    rc=0x1 auf FRISCHEN FQDN-Verbindungen = KEIN Netz/SSPI/Transport -
+    der LDAP-SERVER verweigert die Operation. Hauptverdacht: LDAP-
+    Signing-Pflicht (Server-/Client-Policy), die NEGOTIATE-ohne-Sign-
+    Flag auf 389 nicht erfüllt; die GUI funktionierte, weil ihre
+    Session Kerberos+Signierung verhandelt (psexec-Systemkontext).
+    Fix: ldap_set_option(LDAP_OPT_SIGN/LDAP_OPT_SEAL, LDAP_OPT_ON)
+    NACH ldap_init, VOR ldap_connect/bind_s in adq_ldap_connect_host
+    (gilt für alle Verbindungen: Service + GUI-Pfade - sollte nur
+    helfen). mingw-Header: LDAP_OPT_SEAL fehlt (0x96, MSVC-Hat-ihn)
+    -> guarded define; LDAP_OPT_ON ist void*-konstant (kein DWORD).
+    Erwartung im Feld: signierte Session -> rootDSE endlich OK (Mystery
+    kollabiert), Suche läuft -> 1324+REJECT. Fallback bei 0x1:
+    ETW mit -p Provider (ohne -p zeichnet die -ets-Session NICHTS auf
+    - User-Befund) + NetworkService-Gegenprobe + LDAPS/636. WICHTIG fürs nächste
+    DLL-Deploy: der LSASS-DLL-Stand (Boot 16.12 17:12) hat NOCH
+    KEIN #37 (Event-Log-Diagnostik) - DLL + Reboot nachholen,
+    sonst bleiben Fail-opens stumm.
+40. **Maschinenkonto-Ausnahme sichtbar (Debug-gegated):** User meldete
+    "keine Einträge im Eventlog" beim exempt-Test - korrekt (exempt =
+    by design stumm, kein Fail-open) UND der Test lief im
+    Harness-Prozess (LSASS hatte noch den Vor-#37-Stand). Jetzt loggt
+    die DLL die Ausnahme als INFORMATION-Event (ADP_MSG_ACCEPT-Template,
+    "Password for account X$ accepted (machine account)", Debug>=1) -
+    zugleich Boot-Marker: nach dem Reboot zeigt der erste exempt-Treffer
+    dieses Event, sonst trägt LSASS noch die alte DLL. dll_event auf
+    (type,id,a,b) verallgemeinert. 41b: MSVC-Build flog C4244 auf
+    ReportEventW (DWORD type -> WORD wType) - dll_event-Signatur auf
+    WORD korrigiert (mingw warnt hier nicht, MSVC-Build ist der
+    strengere Gate). 41c: gui/gui.rc hatte die Version HARDCODED
+    (0.9.0-beta, Field Version 0,9,0,0) statt aus version.h - 0.10er-
+    GUI zeigte weiter 0.9 im Sigcheck (User-Fund via mybuild.log!).
+    Fix: Block macro-isiert (FILEVERSION aus ADP_VERSION_*, _VERFILE
+    inkl. PRERELEASE, FILEFLAGS conditional VS_FF_PRERELEASE,
+    #include <winver.h> + "version.h"); alle 4 Binaries tragen jetzt
+    0.10.0-beta (embedded-Verifikation).
+41. **Versionsplanung (User-Entscheid):** Feld-Iterationen als
+    0.10/0.11/0.12-beta (Minor-Stelle = Iterationszähler, klar erkennbar
+    im Feld via listver/sigcheck), 1.0.0 ERST wenn der DC-Praxistest
+    komplett grün ist. version.h jetzt: 0.10.0-beta (IS_PRERELEASE=1);
+    alle Ableitungen (Ressourcen, Zip-Name, Tag) ziehen automatisch
+    aus common/version.h - kein sonstiger Code-Bezug.
+
+52. **Weg C: Rueckkehr zum 14.12-Zwei-Stufen-Design (DC-Praxistest 14,
+    User-Fund + MS-Doku-Beweis):** Der Code-Vergleich
+    Sample/GUI/Dienst (User-Frage "was machen wir anders?") + MS-Doku
+    a-tokengroups ("Token Groups ... requiring a BASE scope LDAP
+    query") identifizierten die WURZEL aller 0x1/0x80072020-Fehler
+    seit #39: die #39-"Konsolidierung" forderte tokenGroups
+    (konstruiertes Attribut, BASE-Scope-Pflicht) in einer
+    SUBTREE-Suche ueber den ganzen NC -> Server verweigert die
+    Ausfuehrung instant. Vor #39 liefen DN+tokenGroups per BASE
+    <SID=...>-Suche (14.12-bewiesen) - GUI/Sample machten es immer
+    richtig. Fix auf der ADpass_wldap_v1.zip-Basis (User lieferte
+    den Vor-ADSI-Stand): (a) validate_process zweistufig:
+    adq_lookup_account (LsaLookupNames2, 14.12-bewiesen) +
+    adq_read_account (BASE <SID=...>, DN+tokenGroups), (b)
+    adq_lookup_account_ldap (die fehlerhafte Konsolidierung)
+    ENTFERNT, (c) ADSI komplett entfernt (adsi_*/ADQ_IID_*/COM-
+    Includes; ole32/oleaut32 aus beiden Build-Listen), (d)
+    adq_init/Rolling-Renewal entfernt (kein Verbindungszustand
+    noetig - Eager-Connect und Renewal waren Therapien fuer
+    Symptome des SUBTREE-Fehlers), (e) drei-Ebenen-Diagnostik am
+    BASE-Such-Fehlpfad, (f) Duplikatzeile "parent = adp_dn_parent"
+    im Zip bereinigt. BEHALTEN aus der Jagd: FQDN-Host (DsGetDcName),
+    Sign+Seal, Pool/Eager-Connect, NC-Fallback (harmlos - der
+    Hot-Pfad benutzt den NC nicht mehr), Logfile,
+    Maschinenkonto-Ausnahme, Event-Diagnostik. Verifikation: make
+    all 0 W, Selftest, e2e, GUI-Suite, audit. Deploy: nur
+    ADpassSvc.exe, kein Reboot. LEKTION: konstruierte Attribute
+    (tokenGroups etc.) NUR mit     all 0 W, Selftest, e2e, GUI-Suite, audit. Deploy: nur
+    ADpassSvc.exe, kein Reboot. LEKTION: konstruierte Attribute
+    (tokenGroups etc.) NUR mit BASE-Scope anfragen -
+    Subtree+konstruiert = OPERATIONS_ERROR. 54. **FELDTEST ABGESCHLOSSEN
+    (DC-Praxistest 15, GRUEN):** User-Messreihe via Service-Logfile
+    (tmp/viele-tests.txt, 4200 Zeilen): 280 Validierungen in 4
+    Sessions, 280/280 done (keine verlorenen), 126 REJECT + 154
+    ACCEPT - ALLE korrekt: Junk (2ndPasswort/qwertz/uu HH)
+    -> verdict=0 mit korrekten Reasons (PwdMinLen(20), {3,}-Regex);
+    konform (Satz-Varianten) -> verdict=1. LSA-Stage IMMER
+    failed vorher; sid lookup 15/16/31/32/47 ms (min/max/avg 24),
+    lookup done 0-16 ms - der zirkulaere Wait ist TOT (vorher
+    2078 ms IMMER). ENFORCEMENT auf allen drei Pfaden bewiesen:
+    Change (harness 1324+REJECT), Override (chgpass WRQc8r4-37-Zeichen
+    blockiert; MIT EINEM BLANK durchgelassen - der Blank-Beweis,
+    Regel wirkt wie dokumentiert), Reset (ADUC blockiert
+    "1stPasswort"). Policy-Entscheid User: Blank genuegt, kein
+    PwdMinLen(30)-Zweig. Und: User-Test mit chgpass-Override auf dem
+    Firmen-DC = die Enforcement-Probe am zweiten DC. 55.
+    **VERSION 1.1.0 final:** version.h MAJOR 1/MINOR 1/PATCH 0,
+    IS_PRERELEASE 0 (kein -beta; User-Entscheid "setze die Version
+    auf 1.1"). RELEASE_NOTES.md neu geschrieben (field-tested-Abschnitt
+    mit 280-Validierungs-Beweis, Highlights #27-#53, Deployment- und
+    Enforcement-Notizen). Build 0 W, alle 4 Binaries tragen 1.1.0.
+    Offen fuer den Release-Lauf: git commit "v1.1.0: field-tested
+    release" (~30 Dateien), dann wartet make_release.sh auf die
+    Certum-Binaries aus dem Zuhause-Build (DigiCert-Gate aktiv). 53. **Fix #53: LSA raus,
+    Zwei-Stufen wldap32 ohne konstruierte Attribute (implementiert -
+    Feldverifikation offen):** Das Log (lsa lookup IMMER ~2078 ms =
+    DLL-Timeout 2000 + eps) bewies den ZIRKULAeREN WAIT: LsaLookupNames2
+    RPC in den im Passwortvorgang blockierten lsass blockiert, bis der
+    DLL-Timeout den Kreis bricht - danach laeuft die Abfrage zu Ende
+    (verdict korrekt berechnet, aber verworfen). Hoeherer Timeout
+    hilft NICHT (Blockade loest sich erst mit dem Fail-open). Fix:
+    validate_process zweistuftig OHNE LSA: (1) NEU
+    adq_lookup_sid_account: EINE wldap32 SUBTREE-Suche
+    (sAMAccountName/UPN -> objectSid, OHNE konstruierte Attribute),
+    Base = DNS-Fallback-NC (adq_fallback_nc - kein rootDSE-Read, der
+    im Service-Kontext quirky ist), fresh connect, Retry x2,
+    Drei-Ebenen-Codes; (2) adq_read_account (BASE <SID=...> -> DN +
+    tokenGroups - im Feld BEWIESEN funktionierend, "2 group(s)").
+    LsaLookupNames2 bleibt nur fuer die GUI. adq_ldap_escape_filter
+    Forward-Deklaration ergaenzt (sid-lookup nutzt sie vor der
+    Definition). Verifikation: make all 0 W, Selftest, e2e, GUI-Suite,
+    audit. Deploy: nur ADpassSvc.exe, kein Reboot. Erwartung im Feld:
+    Latenz organischer ms-Bereich statt 2078 ms -> Verdict puenktlich
+    -> Heiltest + Messreihe 0/12.

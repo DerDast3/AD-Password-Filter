@@ -44,6 +44,7 @@
 #define IDC_P_SPECIAL   2109
 #define IDC_P_FACC      2110
 #define IDC_P_FFULL     2111
+#define IDC_P_MINBITS   2112
 
 #define IDC_G_LIST      2201
 #define IDC_G_ADD       2202

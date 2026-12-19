@@ -16,3 +16,7 @@ Release/
 tmp/
 mybuild.log
 drwtsn32.log
+resume3
+ADpass_wldap_v*.zip
+ct.bat
+registry.txt

@@ -31,8 +31,8 @@ echo this script from there.
 exit /b 1
 
 :havecl
-set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /utf-8 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAscbuild\code\"
-set "COMMON=common\proto.c common\rex.c common\util.c"
+set "FLAGS=/nologo /W3 /O2 /GS /std:c11 /utf-8 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /Zi /FAsc /Fabuild\code\"
+set "COMMON=common\proto.c common\rex.c common\util.c common\pwdstrength.c"
 
 echo [1/6] resources (mc + rc)
 mc -h pwsvc -r build pwsvc\messages.mc
@@ -50,11 +50,11 @@ cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\v
 if errorlevel 1 exit /b 1
 
 echo [3/6] build\ADpassSvc.exe
-cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link /MAP:"build\ADpassSvc.map" advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib
+cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link /MAP:"build\ADpassSvc.map" advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib netapi32.lib
 if errorlevel 1 exit /b 1
 
 echo [4/6] build\harness.exe
-cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rules.c %COMMON% build\ver_app.res /Fo:build\ /Fe:build\harness.exe /link /MAP:"build\harness.map" advapi32.lib kernel32.lib
+cl %FLAGS% /MT test\harness.c pwdfilter\pipeclient.c common\sids_win.c pwsvc\rules.c %COMMON% build\ver_app.res /Fo:build\ /Fe:build\harness.exe /link /MAP:"build\harness.map" advapi32.lib kernel32.lib netapi32.lib
 if errorlevel 1 exit /b 1
 
 echo [5/6] build\ADpassGui.exe

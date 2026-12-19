@@ -3,6 +3,8 @@
 #define _WIN32_WINNT 0x0601
 #endif
 #include <windows.h>
+#include <dsgetdc.h>
+#include <lm.h>
 #include <bcrypt.h>
 #include <sddl.h>
 
@@ -25,7 +27,6 @@
 
 #define ADP_SERVICE_NAME L"ADpassSvc"
 #define ADP_CONFIG_KEY L"SOFTWARE\\madeByDast\\ADpassSvc"
-#define ADP_PATTERNS_ROOT L"SOFTWARE\\madeByDast\\patterns"
 #define ADP_SDDL_PIPE L"D:(A;;FA;;;SY)(A;;FA;;;BA)"
 #define ADP_CLIENT_STACK (4u * 1024u * 1024u)
 
@@ -40,6 +41,8 @@ static char g_stop_token[ADPASS_STOP_TOKEN_CHARS + 1];
 static adp_rule *g_rules = NULL;
 
 static int dbg_enabled(void);
+static int dbg_level(void);
+static void svc_dbgf(const char *fmt, ...);
 static adp_pattern_set *g_patterns = NULL;
 static DWORD g_patterns_stamp = 0;
 static CRITICAL_SECTION g_rules_lock;
@@ -88,7 +91,7 @@ static void load_rules(void)
     g_rules = NULL;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_CONFIG_KEY L"\\Rules", 0, KEY_READ, &root) != ERROR_SUCCESS) {
-        if (dbg_enabled()) fprintf(stderr, "[dbg] load_rules: no Rules key\n");
+        if (dbg_enabled()) svc_dbgf("[dbg] load_rules: no Rules key\n");
         return;
     }
     while (idx < ADP_MAX_RULES) {
@@ -148,14 +151,15 @@ static void load_rules(void)
             if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_CONFIG_KEY L"\\Policies", 0, KEY_READ, &pk) == ERROR_SUCCESS) {
                 HKEY psub;
                 if (RegOpenKeyExW(pk, wpol, 0, KEY_READ, &psub) == ERROR_SUCCESS) {
-                    struct { const wchar_t *name; const char *term; } macros[] = {
-                        { L"MinLength", NULL },
-                        { L"RequireUpper", "PwdMatch(\"[A-Z]\")" },
-                        { L"RequireLower", "PwdMatch(\"[a-z]\")" },
-                        { L"RequireDigit", "PwdMatch(\"[0-9]\")" },
-                        { L"RequireSpecial", "PwdMatch(\"[^A-Za-z0-9]\")" },
-                        { L"ForbidAccountName", "NameNotIn(\"account\")" },
-                        { L"ForbidFullName", "NameNotIn(\"fullname\")" },
+                    struct { const wchar_t *name; const char *term; const char *fmt; } macros[] = {
+                        { L"MinLength", NULL, "PwdMinLen(%lu)" },
+                        { L"MinBits", NULL, "PwdMinBits(%lu)" },
+                        { L"RequireUpper", "PwdMatch(\"[A-Z]\")", NULL },
+                        { L"RequireLower", "PwdMatch(\"[a-z]\")", NULL },
+                        { L"RequireDigit", "PwdMatch(\"[0-9]\")", NULL },
+                        { L"RequireSpecial", "PwdMatch(\"[^A-Za-z0-9]\")", NULL },
+                        { L"ForbidAccountName", "NameNotIn(\"account\")", NULL },
+                        { L"ForbidFullName", "NameNotIn(\"fullname\")", NULL },
                     };
                     size_t mi;
                     for (mi = 0; mi < sizeof(macros) / sizeof(macros[0]); mi++) {
@@ -165,7 +169,7 @@ static void load_rules(void)
                             if (macros[mi].term) {
                                 snprintf(term, sizeof(term), "%s", macros[mi].term);
                             } else {
-                                snprintf(term, sizeof(term), "PwdMinLen(%lu)", (unsigned long)v);
+                                snprintf(term, sizeof(term), macros[mi].fmt, (unsigned long)v);
                             }
                             if (strlen(full) + strlen(term) + 6 < sizeof(full))
                                 strcat(full, " AND ");
@@ -178,7 +182,7 @@ static void load_rules(void)
                     wchar_t msg[256];
                     _snwprintf(msg, 256, L"rule %s references missing policy '%s'", name, wpol);
                     adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_RULE_SKIP, name, msg, NULL);
-                    if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: missing policy '%ls'\n", id, wpol);
+                    if (dbg_enabled()) svc_dbgf("[dbg] rule %s SKIPPED: missing policy '%ls'\n", id, wpol);
                 }
                 RegCloseKey(pk);
             }
@@ -193,15 +197,15 @@ static void load_rules(void)
                     werr[i] = (wchar_t)(unsigned char)perr[i];
                 werr[i] = 0;
                 adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_RULE_SKIP, name, werr, NULL);
-                if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: %s\n", id, perr);
+                if (dbg_enabled()) svc_dbgf("[dbg] rule %s SKIPPED: %s\n", id, perr);
                 continue;
             }
             if (adp_rules_add(&g_rules, id, weight, ast) == NULL) {
                 adp_node_free(ast);
-                if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s SKIPPED: out of memory\n", id);
+                if (dbg_enabled()) svc_dbgf("[dbg] rule %s SKIPPED: out of memory\n", id);
                 continue;
             }
-            if (dbg_enabled()) fprintf(stderr, "[dbg] rule %s loaded (weight=%lu)\n", id, (unsigned long)weight);
+            if (dbg_enabled()) svc_dbgf("[dbg] rule %s loaded (weight=%lu)\n", id, (unsigned long)weight);
         }
     }
     RegCloseKey(root);
@@ -210,7 +214,7 @@ static void load_rules(void)
         int n = 0;
         for (r = g_rules; r; r = r->next)
             n++;
-        fprintf(stderr, "[dbg] load_rules: %d rule(s) active\n", n);
+        svc_dbgf("[dbg] load_rules: %d rule(s) active\n", n);
     }
 }
 
@@ -240,6 +244,66 @@ static int cb_notlike(void *user, const char *group, const char *pwd_utf8, const
     return adp_patterns_check(g_patterns, group, pwd_utf8, matched_value);
 }
 
+static void widen_ascii(const char *src, wchar_t *dst, size_t cap)
+{
+    size_t i, n = strlen(src);
+
+    for (i = 0; i < n && i < cap - 1; i++)
+        dst[i] = (wchar_t)(unsigned char)src[i];
+    dst[i] = 0;
+}
+
+static void svc_dbg_write(const char *msg)
+{
+    wchar_t path[MAX_PATH];
+    char line[700], stamp[32];
+    DWORD size = MAX_PATH, written;
+    HANDLE fh;
+    SYSTEMTIME st;
+
+    size = GetEnvironmentVariableW(L"ProgramData", path, MAX_PATH);
+    if (size == 0 || size > MAX_PATH - 64)
+        return;
+    wcscat(path, L"\\madeByDast");
+    CreateDirectoryW(path, NULL);
+    wcscat(path, L"\\ADpassSvc.log");
+    GetLocalTime(&st);
+    _snprintf(stamp, sizeof(stamp), "%02u:%02u:%02u.%03u ",
+              (unsigned)st.wHour, (unsigned)st.wMinute,
+              (unsigned)st.wSecond, (unsigned)st.wMilliseconds);
+    _snprintf(line, sizeof(line), "%s%s\r\n", stamp, msg);
+    line[sizeof(line) - 1] = 0;
+    fh = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                     NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fh == INVALID_HANDLE_VALUE)
+        return;
+    SetFilePointer(fh, 0, NULL, FILE_END);
+    WriteFile(fh, line, (DWORD)strlen(line), &written, NULL);
+    CloseHandle(fh);
+}
+
+static void svc_dbgf(const char *fmt, ...)
+{
+    char buf[640];
+    size_t n;
+    va_list ap;
+    HANDLE h;
+    DWORD written;
+
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    n = strlen(buf);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+        buf[--n] = 0;
+    buf[n] = '\n';
+    buf[n + 1] = 0;
+    h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (h && h != INVALID_HANDLE_VALUE)
+        WriteFile(h, buf, (DWORD)strlen(buf), &written, NULL);
+    svc_dbg_write(buf);
+}
+
 static void validate_process(const wchar_t *account, const wchar_t *fullname,
                              const wchar_t *password, uint32_t *verdict)
 {
@@ -252,8 +316,20 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
     const char *parent = NULL;
     adp_eval_ctx ctx;
     const adp_rule *rule;
+    DWORD t0;
+    int lerr = -1, llerr = -1, lwerr = -1;
+
 
     *verdict = ADPASS_VERDICT_ACCEPT;
+
+    {
+        size_t n = wcslen(account);
+        if (n > 0 && account[n - 1] == L'$') {
+            if (dbg_enabled())
+                svc_dbgf("[dbg] machine account -> ACCEPT (exempt)\n");
+            return;
+        }
+    }
 
     if (adp_utf16_to_utf8((const uint16_t *)account, wcslen(account), &acc8, &acc8_len) != 0)
         goto accept;
@@ -262,18 +338,30 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
     if (password && adp_utf16_to_utf8((const uint16_t *)password, wcslen(password), &pwd8, &pwd8_len) != 0)
         goto accept;
 
-    if (adq_lookup_account(account, &sid) != 0 || !sid) {
-        wchar_t msg[256];
-        _snwprintf(msg, 256, L"account lookup failed for '%s'", account);
+    t0 = GetTickCount();
+    if (adq_lookup_sid_account(account, &sid, &lerr, &llerr, &lwerr) != 0) {
+        wchar_t msg[300];
+        _snwprintf(msg, 300, L"account lookup failed for '%s' (ldaprc=%d lasterr=0x%x win32=0x%x)",
+                   account, lerr, (unsigned)llerr, (unsigned)lwerr);
         adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL, msg, NULL, NULL);
+        if (dbg_enabled())
+            svc_dbgf("[dbg] validate: sid lookup FAILED ldaprc=%d lasterr=0x%x win32=0x%x",
+                     lerr, (unsigned)llerr, (unsigned)lwerr);
         goto accept;
     }
+    if (dbg_enabled())
+        svc_dbgf("[dbg] validate: sid lookup %lu ms", (unsigned long)(GetTickCount() - t0));
+    t0 = GetTickCount();
     if (adq_read_account(sid, &dn, &groups, &ngroups, NULL) != 0) {
-        wchar_t msg[256];
-        _snwprintf(msg, 256, L"AD read failed for '%s'", account);
+        wchar_t msg[300];
+        _snwprintf(msg, 300, L"AD read failed for '%s' (base search)", account);
         adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL, msg, NULL, NULL);
+        if (dbg_enabled())
+            svc_dbgf("[dbg] validate: AD read FAILED (base search)");
         goto accept;
     }
+    if (dbg_enabled())
+        svc_dbgf("[dbg] validate: lookup done %lu ms total, %d group(s)", (unsigned long)(GetTickCount() - t0), ngroups);
     parent = adp_dn_parent(dn);
 
     adp_cache_maybe_refresh();
@@ -295,7 +383,7 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
         int kg = kg_maybe_reload();
         int ou = ou_maybe_reload();
         if ((kg | ou) && dbg_enabled())
-            fprintf(stderr, "[dbg] live reload: knowngroups=%s knownou=%s -> reparsing rules\n",
+            svc_dbgf("[dbg] live reload: knowngroups=%s knownou=%s -> reparsing rules\n",
                     kg ? "changed" : "same", ou ? "changed" : "same");
         if (kg | ou)
             load_rules();
@@ -303,20 +391,20 @@ static void validate_process(const wchar_t *account, const wchar_t *fullname,
 
     rule = adp_rule_select(g_rules, &ctx);
     if (rule && adp_rule_evaluate(rule, &ctx) == 0) {
-        wchar_t wreason[ADP_MAX_REASON];
-        size_t i, n = strlen(ctx.reason);
-        for (i = 0; i < n && i < ADP_MAX_REASON - 1; i++)
-            wreason[i] = (wchar_t)(unsigned char)ctx.reason[i];
-        wreason[i] = 0;
-        adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_REJECT, account, (const wchar_t *)rule->id, wreason);
+        wchar_t wreason[ADP_MAX_REASON], wid[sizeof(rule->id)];
+        widen_ascii(ctx.reason, wreason, ADP_MAX_REASON);
+        widen_ascii(rule->id, wid, sizeof(wid) / sizeof(wchar_t));
+        adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_REJECT, account, wid, wreason);
         *verdict = ADPASS_VERDICT_REJECT;
     } else if (rule && ctx.reason[0] && strstr(ctx.reason, "equal weight")) {
         wchar_t wreason[ADP_MAX_REASON];
-        size_t i, n = strlen(ctx.reason);
-        for (i = 0; i < n && i < ADP_MAX_REASON - 1; i++)
-            wreason[i] = (wchar_t)(unsigned char)ctx.reason[i];
-        wreason[i] = 0;
+        widen_ascii(ctx.reason, wreason, ADP_MAX_REASON);
         adp_events_log(EVENTLOG_WARNING_TYPE, ADP_MSG_WEIGHT_TIE, wreason, NULL, NULL);
+    }
+    if (dbg_level() >= 2 && *verdict == ADPASS_VERDICT_ACCEPT) {
+        wchar_t wid[32];
+        widen_ascii(rule ? rule->id : "(no rule)", wid, 32);
+        adp_events_log(EVENTLOG_INFORMATION_TYPE, ADP_MSG_ACCEPT, account, wid, NULL);
     }
     LeaveCriticalSection(&g_rules_lock);
     goto cleanup;
@@ -390,27 +478,41 @@ static int write_full_ev(HANDLE pipe, HANDLE ev, const void *buf, uint32_t len)
     return n == len ? 0 : -1;
 }
 
-static int dbg_enabled(void)
+static int dbg_level(void)
 {
     /* registry switch (live) + env var (process lifetime) */
     HKEY k;
     DWORD v = 0, size = sizeof(DWORD), type;
     static int env_checked = -1;
-    static int env_on = 0;
+    static int env_level = 0;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_CONFIG_KEY, 0, KEY_QUERY_VALUE, &k) == ERROR_SUCCESS) {
         if (RegQueryValueExW(k, L"Debug", NULL, &type, (BYTE *)&v, &size) == ERROR_SUCCESS &&
-            type == REG_DWORD && v) {
+            type == REG_DWORD) {
             RegCloseKey(k);
-            return 1;
+            if (v > 2)
+                v = 2;
+            return (int)v;
         }
         RegCloseKey(k);
     }
     if (env_checked < 0) {
-        env_on = GetEnvironmentVariableA("ADPASS_DEBUG", NULL, 0) > 0;
+        char buf[8] = { 0 };
+        if (GetEnvironmentVariableA("ADPASS_DEBUG", buf, sizeof(buf)) > 0) {
+            env_level = atoi(buf);
+            if (env_level < 0)
+                env_level = 0;
+            if (env_level > 2)
+                env_level = 2;
+        }
         env_checked = 1;
     }
-    return env_on;
+    return env_level;
+}
+
+static int dbg_enabled(void)
+{
+    return dbg_level() > 0;
 }
 
 static DWORD WINAPI client_thread(LPVOID arg)
@@ -431,17 +533,17 @@ static DWORD WINAPI client_thread(LPVOID arg)
         goto out;
 
     if (read_full_ev(pipe, ev, frame, ADPASS_HEADER_SIZE) != 0) {
-        if (dbg_enabled()) fprintf(stderr, "[dbg] header read failed\n");
+        if (dbg_enabled()) svc_dbgf("[dbg] header read failed\n");
         goto out;
     }
     if (adp_frame_header_check(frame, ADPASS_HEADER_SIZE, &hdr) != 0) {
-        if (dbg_enabled()) fprintf(stderr, "[dbg] header check failed (magic=%08x type=%u plen=%u)\n",
+        if (dbg_enabled()) svc_dbgf("[dbg] header check failed (magic=%08x type=%u plen=%u)\n",
                                    (unsigned)hdr.magic, (unsigned)hdr.msg_type, (unsigned)hdr.payload_len);
         goto out;
     }
     payload_len = hdr.payload_len;
     if (read_full_ev(pipe, ev, frame + ADPASS_HEADER_SIZE, payload_len) != 0) {
-        if (dbg_enabled()) fprintf(stderr, "[dbg] payload read failed (%u bytes)\n", payload_len);
+        if (dbg_enabled()) svc_dbgf("[dbg] payload read failed (%u bytes)\n", payload_len);
         goto out;
     }
     if (dbg_enabled()) {
@@ -450,11 +552,11 @@ static DWORD WINAPI client_thread(LPVOID arg)
         for (i = 0; i < ADPASS_HEADER_SIZE; i++)
             snprintf(hx + i * 3, 4, "%02x ", frame[i]);
         hx[95] = 0;
-        fprintf(stderr, "[dbg] recv hdr: %s (len=%u payload=%u)\n", hx,
+        svc_dbgf("[dbg] recv hdr: %s (len=%u payload=%u)\n", hx,
                 (unsigned)(ADPASS_HEADER_SIZE + payload_len), (unsigned)payload_len);
     }
     if (adp_frame_parse(frame, ADPASS_HEADER_SIZE + payload_len, &hdr, &payload, &payload_len) != 0) {
-        if (dbg_enabled()) fprintf(stderr, "[dbg] full parse failed\n");
+        if (dbg_enabled()) svc_dbgf("[dbg] full parse failed\n");
         goto out;
     }
     if (dbg_enabled()) {
@@ -463,8 +565,8 @@ static DWORD WINAPI client_thread(LPVOID arg)
         for (i = 0; i < 32 && i < ADPASS_HEADER_SIZE + payload_len; i++)
             snprintf(hx + i * 3, 4, "%02x ", frame[i]);
         hx[96] = 0;
-        fprintf(stderr, "[dbg] frame hdr: %s\n", hx);
-        fprintf(stderr, "[dbg] frame ok: type=%u acc=%u full=%u pwd=%u payload=%u\n",
+        svc_dbgf("[dbg] frame hdr: %s\n", hx);
+        svc_dbgf("[dbg] frame ok: type=%u acc=%u full=%u pwd=%u payload=%u\n",
                 (unsigned)hdr.msg_type, (unsigned)hdr.account_len,
                 (unsigned)hdr.fullname_len, (unsigned)hdr.pwd_len, (unsigned)payload_len);
     }
@@ -495,18 +597,22 @@ static DWORD WINAPI client_thread(LPVOID arg)
     }
 
     if (hdr.msg_type == ADPASS_MSG_VALIDATE) {
-        const wchar_t *account = (const wchar_t *)(payload);
-        const wchar_t *fullname = (const wchar_t *)(payload + hdr.account_len);
-        const wchar_t *password = (const wchar_t *)(payload + hdr.account_len + hdr.fullname_len);
+        uint16_t *split = NULL, *wacc = NULL, *wfull = NULL, *wpwd = NULL;
         uint32_t verdict32;
 
-        if ((hdr.account_len % 2) || (hdr.fullname_len % 2) || (hdr.pwd_len % 2))
+        if (adp_payload_split(payload, payload_len, hdr.account_len,
+                              hdr.fullname_len, hdr.pwd_len,
+                              &split, &wacc, &wfull, &wpwd) != 0) {
+            if (dbg_enabled()) svc_dbgf("[dbg] payload split failed\n");
             goto out;
-        if (dbg_enabled()) fprintf(stderr, "[dbg] validate_process enter\n");
-        validate_process(account, hdr.fullname_len ? fullname : NULL,
-                         hdr.pwd_len ? password : NULL, &verdict32);
-        if (dbg_enabled()) fprintf(stderr, "[dbg] validate_process done, verdict=%u\n", (unsigned)verdict32);
+        }
+        if (dbg_enabled()) svc_dbgf("[dbg] validate_process enter\n");
+        validate_process((const wchar_t *)wacc, (const wchar_t *)wfull,
+                         (const wchar_t *)wpwd, &verdict32);
+        if (dbg_enabled()) svc_dbgf("[dbg] validate_process done, verdict=%u\n", (unsigned)verdict32);
         verdict = verdict32;
+        SecureZeroMemory(split, ((size_t)payload_len / 2 + 3) * sizeof(uint16_t));
+        free(split);
     } else {
         goto out;
     }
@@ -565,10 +671,44 @@ static void send_stop_token(void)
     CloseHandle(pipe);
 }
 
+static HANDLE listener_create_instance(SECURITY_ATTRIBUTES *sa)
+{
+    static LONG first_created = 0;
+    DWORD open_flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+    HANDLE pipe;
+
+    if (InterlockedCompareExchange(&first_created, 0, 0) == 0)
+        open_flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+
+    pipe = CreateNamedPipeW(ADPASS_PIPE_NAME_W,
+                            open_flags,
+                            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                            PIPE_UNLIMITED_INSTANCES,
+                            ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD,
+                            ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD,
+                            0, sa);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED && InterlockedCompareExchange(&first_created, 0, 0) == 0) {
+            static LONG squat_warned = 0;
+            if (InterlockedCompareExchange(&squat_warned, 1, 0) == 0) {
+                adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL,
+                               L"pipe name already in use before service created it"
+                               L" (possible impostor/squatting); refusing to bind, retrying",
+                               NULL, NULL);
+            }
+        }
+        return INVALID_HANDLE_VALUE;
+    }
+    InterlockedExchange(&first_created, 1);
+    return pipe;
+}
+
 static void listener_loop(void)
 {
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd = NULL;
+    HANDLE pipe = INVALID_HANDLE_VALUE;
 
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(ADP_SDDL_PIPE, SDDL_REVISION_1, &sd, NULL)) {
         adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL, L"pipe DACL creation failed", NULL, NULL);
@@ -579,38 +719,18 @@ static void listener_loop(void)
     sa.bInheritHandle = FALSE;
 
     while (g_keep_running) {
-        static LONG first_created = 0;
-        HANDLE pipe;
         OVERLAPPED ov;
         DWORD wait, transferred = 0;
         HANDLE hs[2];
-        DWORD open_flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+        HANDLE next;
 
-        if (InterlockedCompareExchange(&first_created, 0, 0) == 0)
-            open_flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
-
-        pipe = CreateNamedPipeW(ADPASS_PIPE_NAME_W,
-                                open_flags,
-                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                                PIPE_UNLIMITED_INSTANCES,
-                                ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD,
-                                ADPASS_HEADER_SIZE + ADPASS_MAX_PAYLOAD,
-                                0, &sa);
         if (pipe == INVALID_HANDLE_VALUE) {
-            DWORD err = GetLastError();
-            if (err == ERROR_ACCESS_DENIED && InterlockedCompareExchange(&first_created, 0, 0) == 0) {
-                static LONG squat_warned = 0;
-                if (InterlockedCompareExchange(&squat_warned, 1, 0) == 0) {
-                    adp_events_log(EVENTLOG_ERROR_TYPE, ADP_MSG_INTERNAL,
-                                   L"pipe name already in use before service created it"
-                                   L" (possible impostor/squatting); refusing to bind, retrying",
-                                   NULL, NULL);
-                }
+            pipe = listener_create_instance(&sa);
+            if (pipe == INVALID_HANDLE_VALUE) {
+                Sleep(500);
+                continue;
             }
-            Sleep(500);
-            continue;
         }
-        InterlockedExchange(&first_created, 1);
 
         memset(&ov, 0, sizeof(ov));
         ov.hEvent = g_connect_event;
@@ -627,14 +747,19 @@ static void listener_loop(void)
                     break;
                 }
                 if (!GetOverlappedResult(pipe, &ov, &transferred, FALSE) && GetLastError() != ERROR_PIPE_CONNECTED) {
+                    DisconnectNamedPipe(pipe);
                     CloseHandle(pipe);
+                    pipe = INVALID_HANDLE_VALUE;
                     continue;
                 }
             } else if (err != ERROR_PIPE_CONNECTED) {
                 CloseHandle(pipe);
+                pipe = INVALID_HANDLE_VALUE;
                 continue;
             }
         }
+
+        next = listener_create_instance(&sa);
 
         if (WaitForSingleObject(g_slots, 2000) != WAIT_OBJECT_0) {
             HANDLE bev = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -646,14 +771,19 @@ static void listener_loop(void)
             FlushFileBuffers(pipe);
             DisconnectNamedPipe(pipe);
             CloseHandle(pipe);
+            pipe = next;
             continue;
         }
         if (!CreateThread(NULL, ADP_CLIENT_STACK, client_thread, pipe, 0, NULL)) {
             ReleaseSemaphore(g_slots, 1, NULL);
             CloseHandle(pipe);
+            pipe = next;
             continue;
         }
+        pipe = next;
     }
+    if (pipe != INVALID_HANDLE_VALUE)
+        CloseHandle(pipe);
     LocalFree(sd);
 }
 
@@ -891,9 +1021,51 @@ static int ou_resolve_wrapper(void *user, const char *name, const char **guid_ou
     return ou_resolve(name, guid_out);
 }
 
+static void pw_adq_dbg(const char *msg)
+{
+    if (dbg_enabled())
+        svc_dbg_write(msg);
+}
+
 static int service_init(void)
 {
     adp_events_init();
+    adq_set_dbg(pw_adq_dbg);
+    {
+        /* LDAP host = FQDN of this DC, via DsGetDcName (DS_RETURN_DNS_NAME) -
+           exactly what the working GUI path uses (adbrowse_find_dc_for_domain).
+           "localhost"/short names break the negotiated session on the DC
+           (rootDSE + every search fail with OPERATIONS_ERROR, HANDOFF #46). */
+        char host[256];
+        PDOMAIN_CONTROLLER_INFOA dci = NULL;
+
+        host[0] = 0;
+        if (DsGetDcNameA(NULL, NULL, NULL, NULL,
+                         DS_DIRECTORY_SERVICE_REQUIRED | DS_WRITABLE_REQUIRED | DS_RETURN_DNS_NAME,
+                         &dci) == ERROR_SUCCESS && dci && dci->DomainControllerName) {
+            const char *p = dci->DomainControllerName;
+            while (*p == '\\')
+                p++;
+            strncpy(host, p, sizeof(host) - 1);
+            host[sizeof(host) - 1] = '\0';
+            NetApiBufferFree(dci);
+        }
+        if (!host[0]) {
+            char nb[256], dnsdom[256];
+            DWORD sn = sizeof(nb), sd = sizeof(dnsdom);
+
+            nb[0] = 0;
+            dnsdom[0] = 0;
+            if (GetComputerNameExA(ComputerNamePhysicalNetBIOS, nb, &sn) &&
+                GetComputerNameExA(ComputerNameDnsDomain, dnsdom, &sd) && dnsdom[0])
+                _snprintf(host, sizeof(host), "%s.%s", nb, dnsdom);
+        }
+        if (host[0]) {
+            adq_set_ldap_host(host);
+            if (dbg_enabled())
+                svc_dbgf("[dbg] service LDAP host: %s", host);
+        }
+    }
     g_max_clients = read_config_dw(L"MaxClients", 32, 1, 1024);
     g_connect_timeout_ms = read_config_dw(L"ConnectTimeoutMs", ADPASS_CONNECT_TIMEOUT_MS, 100, 60000);
     g_io_timeout_ms = read_config_dw(L"IoTimeoutMs", ADPASS_IO_TIMEOUT_MS, 100, 60000);
@@ -910,7 +1082,7 @@ static int service_init(void)
     adp_set_guid_resolver(ou_resolve_wrapper, NULL);
     load_rules();
     generate_stop_token();
-    if (dbg_enabled()) fprintf(stderr, "[dbg] stop token: %s\n", g_stop_token);
+    if (dbg_enabled()) svc_dbgf("[dbg] stop token: %s\n", g_stop_token);
 
     g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     g_connect_event = CreateEventW(NULL, TRUE, FALSE, NULL);

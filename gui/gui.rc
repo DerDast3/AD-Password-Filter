@@ -1,5 +1,7 @@
 #include <windows.h>
+#include <winver.h>
 #include "resource.h"
+#include "version.h"
 
 1 ICON "ADpass.ico"
 
@@ -12,12 +14,17 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 #define _STR2(x) #x
 #define _STR(x) _STR2(x)
+#define _VERFILE _STR(ADP_VERSION_MAJOR) "." _STR(ADP_VERSION_MINOR) "." _STR(ADP_VERSION_PATCH) ADP_VERSION_PRERELEASE
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION    0, 9, 0, 0
- PRODUCTVERSION 0, 9, 0, 0
+ FILEVERSION    ADP_VERSION_MAJOR,ADP_VERSION_MINOR,ADP_VERSION_PATCH,0
+ PRODUCTVERSION ADP_VERSION_MAJOR,ADP_VERSION_MINOR,ADP_VERSION_PATCH,0
  FILEFLAGSMASK  0x3fL
+#if ADP_VERSION_IS_PRERELEASE
+ FILEFLAGS      VS_FF_PRERELEASE
+#else
  FILEFLAGS      0x0L
+#endif
  FILEOS         VOS_NT_WINDOWS32
  FILETYPE       VFT_APP
  FILESUBTYPE    0x0L
@@ -28,12 +35,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "madeByDast"
             VALUE "FileDescription",  "madeByDast ADpass registry editor"
-            VALUE "FileVersion",      "0.9.0-beta"
+            VALUE "FileVersion",      _VERFILE
             VALUE "InternalName",     "ADpassGui"
             VALUE "LegalCopyright",   "Copyright (C) 2026 madeByDast"
             VALUE "OriginalFilename", "ADpassGui.exe"
             VALUE "ProductName",      "madeByDast ADpass"
-            VALUE "ProductVersion",   "0.9.0-beta"
+            VALUE "ProductVersion",   _VERFILE
         END
     END
     BLOCK "VarFileInfo"
@@ -91,6 +98,8 @@ BEGIN
     CONTROL    "RequireSpecial", IDC_P_SPECIAL, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 148, 78, 130, 10
     CONTROL    "ForbidAccountName", IDC_P_FACC, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 148, 92, 130, 10
     CONTROL    "ForbidFullName", IDC_P_FFULL, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 148, 106, 130, 10
+    LTEXT      "MinBits", -1, 148, 126, 100, 8
+    EDITTEXT   IDC_P_MINBITS, 260, 124, 60, 12, ES_AUTOHSCROLL | WS_TABSTOP
 END
 
 IDD_PATTERNS DIALOGEX 0, 0, 440, 286

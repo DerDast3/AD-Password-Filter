@@ -5,9 +5,11 @@
 #include "../common/protocol.h"
 #include "../common/rex.h"
 #include "../common/util.h"
+#include "../common/pwdstrength.h"
 
 #ifdef _WIN32
 #include <windows.h>
+#include <lm.h>
 #include "../common/sids.h"
 #include "../pwsvc/rules.h"
 #include "../pwdfilter/pipeclient.h"
@@ -282,6 +284,11 @@ static void test_dsl(void)
     test_eval("PwdMatch(\"[A-Z]\") AND PwdMatch(\"[0-9]\")", "CN=x,DC=c", "Passwort123", NULL, "x", NULL, NULL, 1);
     test_eval("PwdMatch(\"[A-Z]\") AND PwdMatch(\"[0-9]\")", "CN=x,DC=c", "passwort", NULL, "x", NULL, NULL, 0);
     test_eval("PwdNotMatch(\"(.)\\\\1{2}\")", "CN=x,DC=c", "Aaaabc", NULL, "x", NULL, NULL, 1);
+    test_eval("PwdMinBits(60)", "CN=x,DC=c", "uu HH uu HH uu", NULL, "x", NULL, NULL, 0);
+    test_eval("PwdMinBits(60)", "CN=x,DC=c", "Das ist ein echter Satz!", NULL, "x", NULL, NULL, 1);
+    test_eval("PwdMinBits(60)", "CN=x,DC=c", "Xy2%9qL#mZ8wR@5t", NULL, "x", NULL, NULL, 1);
+    test_eval("PwdMinBits(0)", "CN=x,DC=c", "", NULL, "x", NULL, NULL, 1);
+    test_eval("IsMemberOf(\"S-1-5-21-100-200-300-512\") AND PwdMinBits(200)", "CN=x,DC=c", "Xy2%9qL#mZ8wR@5t", adm, "x", NULL, NULL, 0);
     test_eval("NotLike(\"common\")", "CN=x,DC=c", "Sicher!789", NULL, "x", NULL, patterns, 1);
     test_eval("NotLike(\"common\")", "CN=x,DC=c", "QWERTZ!123", NULL, "x", NULL, patterns, 0);
     test_eval("NotLike(\"common\")", "CN=x,DC=c", "Xyz!456abc", NULL, "x", NULL, patterns, 0);
@@ -370,6 +377,18 @@ static void put32_self(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)((v >> 24) & 0xffu);
 }
 
+static int u16_is(const uint16_t *s, const char *ascii)
+{
+    size_t i;
+
+    for (i = 0; ; i++) {
+        if (s[i] != (uint16_t)(unsigned char)ascii[i])
+            return 0;
+        if (!ascii[i])
+            return 1;
+    }
+}
+
 static void test_proto(void)
 {
     uint8_t out[256];
@@ -434,6 +453,54 @@ static void test_proto(void)
         put32_self(odd + 16, 3);
         put32_self(odd + 28, 3);
         check(adp_frame_parse(odd, sizeof(odd), &hdr, &payload, &payload_len) == 0, "odd-length structurally ok");
+    }
+
+    {
+        uint8_t pay[20];
+        uint16_t *split = NULL, *acc = NULL, *full = NULL, *pwd = NULL;
+        size_t i;
+
+        for (i = 0; i < 3; i++) { pay[2 * i] = (uint8_t)("abc"[i]); pay[2 * i + 1] = 0; }
+        for (i = 0; i < 4; i++) { pay[6 + 2 * i] = (uint8_t)("f.u."[i]); pay[7 + 2 * i] = 0; }
+        for (i = 0; i < 3; i++) { pay[14 + 2 * i] = (uint8_t)("xyz"[i]); pay[15 + 2 * i] = 0; }
+        check(adp_payload_split(pay, sizeof(pay), 6, 8, 6, &split, &acc, &full, &pwd) == 0, "split ok");
+        check(split && acc && full && pwd, "split pointers set");
+        check(u16_is(acc, "abc"), "split account");
+        check(u16_is(full, "f.u."), "split fullname");
+        check(u16_is(pwd, "xyz"), "split password");
+        free(split);
+    }
+    {
+        uint8_t pay[8];
+        uint16_t *split = NULL, *acc = NULL, *full = NULL, *pwd = NULL;
+
+        pay[0] = 'o'; pay[1] = 0; pay[2] = 'k'; pay[3] = 0;
+        memset(pay + 4, 0, 4);
+        check(adp_payload_split(pay, 8, 4, 0, 4, &split, &acc, &full, &pwd) == 0, "split empty fullname");
+        check(u16_is(acc, "ok"), "split empty fullname account");
+        check(full == NULL, "empty fullname -> NULL");
+        check(pwd && u16_is(pwd, ""), "empty password -> empty string");
+        free(split);
+    }
+    {
+        uint16_t *split = NULL, *acc = NULL, *full = NULL, *pwd = NULL;
+
+        check(adp_payload_split(NULL, 0, 0, 0, 0, &split, &acc, &full, &pwd) == 0, "split empty payload");
+        check(split && acc && u16_is(acc, ""), "split empty payload account");
+        check(full == NULL && pwd == NULL, "split empty payload others NULL");
+        free(split);
+    }
+    {
+        uint16_t *split = NULL, *acc = NULL, *full = NULL, *pwd = NULL;
+        uint8_t pay[6] = { 'a', 0, 'b', 0, 'c', 0 };
+
+        check(adp_payload_split(pay, 6, 6, 0, 0, &split, &acc, &full, &pwd) == 0, "split account only");
+        check(u16_is(acc, "abc"), "split account only value");
+        check(full == NULL && pwd == NULL, "split account only others NULL");
+        free(split);
+        check(adp_payload_split(pay, 6, 5, 1, 0, &split, &acc, &full, &pwd) != 0, "split odd length rejected");
+        check(split == NULL && acc == NULL, "split failure leaves NULL");
+        check(adp_payload_split(pay, 6, 4, 0, 0, &split, &acc, &full, &pwd) != 0, "split sum mismatch rejected");
     }
 }
 
@@ -512,15 +579,16 @@ static char *utf8_from_wide(const wchar_t *w)
     return s;
 }
 
-static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict);
+static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict, uint32_t *err_out);
 static HANDLE pipe_open_plain(void);
 
-static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
+static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict, uint32_t *err_out)
 {
     HANDLE h;
     OVERLAPPED ov;
     DWORD n = 0;
 
+    (void)err_out;
     h = pipe_open_plain();
     if (!h)
         return -1;
@@ -553,25 +621,24 @@ static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *v
     return 0;
 }
 
-static int pipe_call_plain(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict);
 static HANDLE pipe_open_plain(void);
 
-static int pipe_call_any(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict)
+static int pipe_call_any(const uint8_t *frame, uint32_t frame_len, uint32_t *verdict, uint32_t *err_out)
 {
     /* Test bypass: ADPASS_TRUST_ANY_SERVER=1 skips the server identity check
        so the mock ruleserver (harness pipe server) can be used. The DLL's
        production path (adp_pipe_call) always enforces the check. */
     char v[8];
     if (GetEnvironmentVariableA("ADPASS_TRUST_ANY_SERVER", v, sizeof(v)) > 0 && v[0] != '0')
-        return pipe_call_plain(frame, frame_len, verdict);
-    return adp_pipe_call(frame, frame_len, verdict);
+        return pipe_call_plain(frame, frame_len, verdict, err_out);
+    return adp_pipe_call(frame, frame_len, verdict, err_out);
 }
 
 static int cmd_validate(const char *account, const char *fullname, const char *password, int set_flag)
 {
     uint16_t *acc = NULL, *full = NULL, *pwd = NULL;
     size_t al = 0, fl = 0, pl = 0;
-    uint32_t alen, flen, plen, payload_len, frame_len, verdict = 0, flags = 0;
+    uint32_t alen, flen, plen, payload_len, frame_len, verdict = 0, flags = 0, verr = 0;
     uint8_t *frame;
     int rc = 1;
 
@@ -609,8 +676,8 @@ static int cmd_validate(const char *account, const char *fullname, const char *p
     if (adp_frame_build(ADPASS_MSG_VALIDATE, flags, alen, flen, plen, frame + ADPASS_HEADER_SIZE,
                         payload_len, frame, ADPASS_HEADER_SIZE + payload_len, &frame_len) != 0) {
         printf("frame build failed\n");
-    } else if (pipe_call_any(frame, frame_len, &verdict) != 0) {
-        printf("pipe call failed (is ADpassSvc running?)\n");
+    } else if (pipe_call_any(frame, frame_len, &verdict, &verr) != 0) {
+        printf("pipe call failed (os_err=%lu; is ADpassSvc running?)\n", (unsigned long)verr);
     } else {
         printf("verdict: %s (%u)\n", verdict == ADPASS_VERDICT_ACCEPT ? "ACCEPT" :
                verdict == ADPASS_VERDICT_REJECT ? "REJECT" : "BUSY", verdict);
@@ -649,7 +716,7 @@ static int cmd_stop(const char *token_arg)
                             payload, ADPASS_STOP_TOKEN_CHARS, frame, sizeof(frame), &frame_len) != 0)
             return 1;
     }
-    if (adp_pipe_call(frame, frame_len, &verdict) != 0) {
+    if (adp_pipe_call(frame, frame_len, &verdict, NULL) != 0) {
         printf("pipe call failed (is ADpassSvc running?)\n");
         return 1;
     }
@@ -1060,6 +1127,92 @@ done:
     return rc;
 }
 
+static void print_net_status(NET_API_STATUS nas)
+{
+    HMODULE h;
+    wchar_t *buf = NULL;
+    DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS |
+                  FORMAT_MESSAGE_FROM_SYSTEM;
+    DWORD n;
+    char *msg;
+
+    if (nas >= NERR_BASE && nas <= MAX_NERR) {
+        h = LoadLibraryExW(L"netmsg.dll", NULL, LOAD_LIBRARY_AS_DATAFILE);
+        if (h)
+            flags |= FORMAT_MESSAGE_FROM_HMODULE;
+    } else {
+        h = NULL;
+    }
+    n = FormatMessageW(flags, h, nas, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+                       (LPWSTR)&buf, 0, NULL);
+    if (h)
+        FreeLibrary(h);
+    if (n && buf) {
+        while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n'))
+            n--;
+        buf[n] = 0;
+        msg = utf8_from_wide(buf);
+        if (msg) {
+            printf(" (%lu: %s)\n", (unsigned long)nas, msg);
+            free(msg);
+        }
+        LocalFree(buf);
+    } else {
+        printf(" (%lu)\n", (unsigned long)nas);
+    }
+}
+
+static int cmd_changepw(const char *account, const char *oldpw, const char *newpw)
+{
+    uint16_t *wacc = NULL, *wold = NULL, *wnew = NULL;
+    size_t al = 0, ol = 0, nl = 0;
+    NET_API_STATUS nas;
+    int rc = 1;
+
+    if (adp_utf8_to_utf16(account, strlen(account), &wacc, &al) != 0 || !wacc) {
+        printf("account conversion failed\n");
+        return 2;
+    }
+    if (adp_utf8_to_utf16(oldpw, strlen(oldpw), &wold, &ol) != 0 || !wold) {
+        printf("old password conversion failed\n");
+        goto done;
+    }
+    if (adp_utf8_to_utf16(newpw, strlen(newpw), &wnew, &nl) != 0 || !wnew) {
+        printf("new password conversion failed\n");
+        goto done;
+    }
+    nas = NetUserChangePassword(NULL, (LPCWSTR)wacc, (LPCWSTR)wold, (LPCWSTR)wnew);
+    SecureZeroMemory(wold, ol * 2);
+    SecureZeroMemory(wnew, nl * 2);
+    if (nas == NERR_Success) {
+        printf("password changed for %s\n", account);
+        rc = 0;
+        goto done;
+    }
+    printf("password change failed for %s", account);
+    print_net_status(nas);
+    if (nas == 86)
+        printf("  -> wrong old password\n");
+    else if (nas == 1324)
+        printf("  -> rejected (filter rule, history, complexity or password age) -\n"
+               "     see Application log, source ADpassSvc, for the rule reason\n");
+    else if (nas == 5)
+        printf("  -> access denied (caller may not change this account)\n");
+    rc = 2;
+
+done:
+    if (wold) {
+        SecureZeroMemory(wold, ol * 2);
+        free(wold);
+    }
+    if (wnew) {
+        SecureZeroMemory(wnew, nl * 2);
+        free(wnew);
+    }
+    free(wacc);
+    return rc;
+}
+
 #endif
 
 #ifdef _WIN32
@@ -1120,6 +1273,28 @@ static void test_sid_host(void)
     check(a.bytes == NULL, "sid cleared after free");
 }
 
+static void test_pwdstrength(void)
+{
+    check(adp_pwd_bits("", 0) == 0, "bits empty");
+    check(adp_pwd_bits("a", 1) > 0, "bits single char");
+    check(adp_pwd_bits("uu HH uu HH uu", 14) == 38, "bits junk tokens");
+    check(adp_pwd_bits("uuuu Hhhh uuuu hhhh uuuu", 24) == 0, "bits junk words 4x");
+    check(adp_pwd_bits("aaaaaaaaaaaa", 12) == 0, "bits all same char");
+    check(adp_pwd_bits("abcdefgh", 8) == 9, "bits alphabet sequence");
+    check(adp_pwd_bits("qwertyuiop", 10) == 14, "bits keyboard row");
+    check(adp_pwd_bits("yxcvbnm,9876", 12) == 36, "bits row + digit seq");
+    check(adp_pwd_bits("1994!xYz", 8) == 46, "bits year penalty");
+    check(adp_pwd_bits("Tr0ub4dour&3", 12) == 78, "bits leet-ish");
+    check(adp_pwd_bits("Ganz!Normal8", 12) == 78, "bits normal 12");
+    check(adp_pwd_bits("uhuABCabc1234!!!!", 17) == 72, "bits mixed 17");
+    check(adp_pwd_bits("Xy2%9qL#mZ8wR@5t", 16) == 105, "bits random 16");
+    check(adp_pwd_bits("correcthorsebatterystaple", 25) == 112, "bits long phrase");
+    check(adp_pwd_bits("Das ist ein echter Satz!", 24) == 153, "bits sentence");
+    check(adp_pwd_bits("korrekt pferd batterie schrauben lampe", 38) == 223, "bits passphrase");
+    check(adp_pwd_bits("Password123!", 12) == 72, "bits common pattern");
+    check(adp_pwd_bits(NULL, 0) == 0, "bits NULL");
+}
+
 static void selftest(void)
 {
     printf("[proto]\n"); fflush(stdout);
@@ -1132,6 +1307,8 @@ static void selftest(void)
     test_sid_host();
     printf("[rex]\n"); fflush(stdout);
     test_rex();
+    printf("[bits]\n"); fflush(stdout);
+    test_pwdstrength();
     printf("[dsl]\n"); fflush(stdout);
     test_dsl();
     if (g_fails == 0)
@@ -1153,8 +1330,9 @@ static int real_main(int argc, char **argv)
                 "                   [--fullname F] [--guidmap G=D;...] [--oumap N=G;...]\n"
                 "                   [--patterns G:P=V;...] [--domain <SID>]\n"
 #ifdef _WIN32
-               "  harness validate <account> <fullname> <password> [set|change]\n"
-               "  harness dll <account> <fullname> <password> [set|change] [--dll <path>]\n"
+                "  harness validate <account> <fullname> <password> [set|change]\n"
+                "  harness changepw <account> <old password> <new password>\n"
+                "  harness dll <account> <fullname> <password> [set|change] [--dll <path>]\n"
                "  harness pipe validate <account> <fullname> <password> [set]\n"
                "  harness pipe raw <badmagic|badversion|badmsgtype|hugepayload|sum-mismatch|oddlen|shortframe|garbage|stop-badtoken>\n"
                "  harness pipe server <minlen> [delay_ms] [maxclients]\n"
@@ -1321,6 +1499,15 @@ static int real_main(int argc, char **argv)
         return cmd_validate(argv[2], argc > 3 ? argv[3] : "", argc > 4 ? argv[4] : "",
                             argc > 5 && strcmp(argv[5], "set") == 0);
     }
+    if (strcmp(argv[1], "changepw") == 0) {
+        if (argc < 5) {
+            printf("usage: harness changepw <account> <old password> <new password>\n"
+                   "       must run on the target machine (DC); changes via NetUserChangePassword\n"
+                   "       and therefore pass the real LSASS password filter\n");
+            return 2;
+        }
+        return cmd_changepw(argv[2], argv[3], argv[4]);
+    }
     if (strcmp(argv[1], "dll") == 0) {
         const char *dll_path = "dastsPwdFilter.dll";
         int i, drop = 0;
@@ -1363,6 +1550,7 @@ int wmain(int argc, wchar_t **wargv)
     char **argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
     int rc, i;
 
+    SetConsoleOutputCP(CP_UTF8);
     if (!argv)
         return 2;
     for (i = 0; i < argc; i++)

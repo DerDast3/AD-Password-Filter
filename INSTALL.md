@@ -97,9 +97,10 @@ HKLM\SOFTWARE\madeByDast\ADpassSvc
   Rules\<nn>\       Condition  REG_SZ  condition (DSL, see DOKU.md)
                     Weight     REG_DWORD  32 bit; highest weight wins
                     Policy     REG_SZ  optional: macro set under Policies\
-  Policies\<name>\  MinLength, RequireUpper, RequireLower, RequireDigit,
-                    RequireSpecial, ForbidAccountName, ForbidFullName
-                    (compiled into the condition as AND terms at load time)
+  Policies\<name>\  MinLength, MinBits, RequireUpper, RequireLower,
+                    RequireDigit, RequireSpecial, ForbidAccountName,
+                    ForbidFullName (compiled into the condition as AND
+                    terms at load time)
   Cache\            GUID->DN cache + DomainSid (maintained by the service)
   KnownGroups\      alias -> RID or full SID, seeded at startup with the
                     well-known groups ("Domain Admins"=512, "Administrators"
@@ -195,11 +196,23 @@ Release flow:
 
 The script checks by itself: completeness of the three files, PE-x64
 format, embedded version resource (detects forgotten rebuilds), freshness
-relative to the last build-relevant commit, and signing plausibility
+relative to the last build-relevant commit, signing plausibility
 (Authenticode FileVersion: counter in field 3, signing date as days since
 1900-01-01 in field 4) — then creates tag, release and assets on GitHub.
 The zip `adpass-<version>-win64.zip` contains the binaries + all markdown
 docs.
+
+**Two-certificate rule (HANDOFF #51):** GitHub releases must carry the
+**private Certum Authenticode** signature. Builds made in the company are
+signed with the **DigiCert** company certificate and are **hard-blocked**
+by the release script (no `--force` override). After signing at home,
+run the Windows-side check before uploading:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\verify_sig.ps1
+```
+(every binary must report the Certum issuer; DigiCert or unsigned → do
+not upload)
 
 **Caution with DLL updates:** a new DLL version must be rolled out to
 **every writable DC** and the DC **rebooted** — LSASS loads password
@@ -207,17 +220,25 @@ filters only at system start.
 
 ## Troubleshooting / diagnostics
 
-`HKLM\SOFTWARE\madeByDast\ADpassSvc\Debug` (DWORD 1) enables diagnostics -
-live, no restart needed (or the env var `ADPASS_DEBUG=1`):
+`HKLM\SOFTWARE\madeByDast\ADpassSvc\Debug` is a level switch (live, no
+restart needed; or the env var `ADPASS_DEBUG=<level>`):
 
-- **ADpassSvc**: frame/verdict traces on stderr (`RUN` console) and
-  OutputDebugString (DebugView when installed as a service)
-- **dastsPwdFilter.dll**: every `PasswordFilter` call traced (account,
-  set/change, lengths, connect result, server identity check result,
-  verdict) - OutputDebugString + stdout when a console is attached
-  (e.g. `harness.exe dll ...`)
-- **ADpassGui**: model load, listview population and apply events in
-  `%ProgramData%\madeByDast\ADpassGui.log` + OutputDebugString
+- **0** - off (default)
+- **1** - diagnostics traces: **ADpassSvc** frame/verdict traces on stderr
+  (`RUN` console) and OutputDebugString (DebugView when installed as a
+  service); **dastsPwdFilter.dll** traces every `PasswordFilter` call
+  (account, set/change, lengths, connect result, server identity check
+  result, verdict); **ADpassGui** logs model load, listview population and
+  apply events to `%ProgramData%\madeByDast\ADpassGui.log`
+- **2** - level 1 **plus** an Information event (source `ADpassSvc`,
+  event 0x4000010B) for every *accepted* password: account and deciding
+  rule (`(no rule)` when no rule matched). Fail-open accepts are *not*
+  logged as accepts - they already carry their own INTERNAL event.
+
+  Caution: the Application event log is readable by ordinary users by
+  default (unlike the Security log, where AD itself gates password-change
+  events). Level 2 therefore exposes password-change timing per account -
+  enable it temporarily for diagnostics, not as a permanent setting.
 
 The GUI also stores its dialog scaling reference resolution under
 `HKLM\...\ADpassGui` (`DesignWidth`/`DesignHeight`, seeded with
@@ -229,6 +250,19 @@ The GUI also stores its dialog scaling reference resolution under
   first password set.
 - Cross-domain (ADMT) migration invalidates SID/GUID-based rules.
 - Service outage = stock AD complexity (by design, fail-open).
+- **Password filters run on admin resets too.** ADUC "Reset password",
+  `NetUserSetInfo` and `Set-ADAccountPassword` invoke `PasswordFilter`
+  exactly like the user-initiated change path (verified in the field) —
+  only password history/age are waived on resets. Admin-set passwords
+  must satisfy the ADpass rules; a weak reset is refused with the usual
+  policy error. Test both paths with `harness changepw` (change) and
+  ADUC (reset).
+- **Machine accounts (`name$`) are exempt by design.** Windows rotates
+  their passwords automatically; the filter passes them unconditionally
+  (checked in the DLL before any service contact, and again in the
+  service). Do not create *user* accounts whose name ends with `$` —
+  they would be exempted too (ADUC blocks those names, PowerShell does
+  not).
 - The registry is not replicated: Rules/Policies/Patterns must be
   maintained on every writable DC (GPO registry preferences recommended).
 
@@ -302,7 +336,7 @@ the rule scan. `ADPASS_TRUST_ANY_SERVER=1` lets the harness talk to the
 mock ruleserver (skips only the client-side server identity check, which is
 a test-only bypass — the DLL always enforces it).
 
-Debug mode (`ADPASS_DEBUG=1` or registry `Debug`=1) additionally traces
+Debug level 1 (`ADPASS_DEBUG=1` or registry `Debug`=1) additionally traces
 rule loads (`[dbg] rule <id> loaded|SKIPPED`), KnownGroups/KnownOUs reloads
 and the stop token.
 

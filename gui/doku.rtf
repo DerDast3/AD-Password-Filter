@@ -41,9 +41,29 @@
  \cell \row}
 \pard \par
 \pard\plain\f0\fs20 \li720\fi-480\bullet\tab The DLL is deliberately \u8220?dumb\u8221?: it packages account, display-name and\par
-\pard\plain\f0\fs20 \li720 password data into one frame and asks the service. \b Any\b0  error (service\par
+\pard\plain\f0\fs20 \li720 password data into one frame and asks the service. The frame header\par
+\pard\plain\f0\fs20 \li720 carries the three field lengths in bytes; the payload concatenates the\par
+\pard\plain\f0\fs20 \li720 fields as UTF-16LE \b without separators or NUL terminators\b0  \u226?\u128?\u148? receivers\par
+\pard\plain\f0\fs20 \li720 must split by header lengths (the service uses \f1 adp_payload_split\f0 ).\par
+\pard\plain\f0\fs20 \li720 \b Any\b0  error (service\par
 \pard\plain\f0\fs20 \li720 down, timeout, protocol error, busy) yields \f1 TRUE\f0  = the stock AD password\par
 \pard\plain\f0\fs20 \li720 complexity applies (fail-open).\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab Windows calls password filters on \b both\b0  the user-initiated change\par
+\pard\plain\f0\fs20 \li720 path (\f1 NetUserChangePassword\f0 , Ctrl+Alt+Del \u8220?Change password\u8221?) \b and\b0 \par
+\pard\plain\f0\fs20 \li720 administrative resets (ADUC \u8220?Reset password\u8221?, \f1 NetUserSetInfo\f0 ,\par
+\pard\plain\f0\fs20 \li720 \f1 Set-ADAccountPassword\f0 ) \u226?\u128?\u148? verified in the field. Only password\par
+\pard\plain\f0\fs20 \li720 history and age restrictions are waived on admin resets, not the\par
+\pard\plain\f0\fs20 \li720 filters. Admin-set passwords must therefore satisfy the same rules.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b Machine accounts are exempt.\b0  Computer (and trust) account names\par
+\pard\plain\f0\fs20 \li720 end with \f1 $\f0 ; the filter returns \f1 TRUE\f0  for them immediately \u226?\u128?\u148? before\par
+\pard\plain\f0\fs20 \li720 any frame is sent to the service. Windows manages their passwords\par
+\pard\plain\f0\fs20 \li720 itself (random \sub 120-character blobs rotated every 30 days) which\nosupersub \par
+\pard\plain\f0\fs20 \li720 would fail almost any rule set. The service additionally short-circuits\par
+\pard\plain\f0\fs20 \li720 \f1 $\f0 -accounts to ACCEPT (defense in depth). Consequence to keep in\par
+\pard\plain\f0\fs20 \li720 mind: a \i user\i0  account whose sAMAccountName ends with \f1 $\f0  would be\par
+\pard\plain\f0\fs20 \li720 exempted from the rules as well \u226?\u128?\u148? AD blocks \f1 $\f0  names for users via\par
+\pard\plain\f0\fs20 \li720 the GUI, but PowerShell/ADSI can create them; keep \f1 $\f0  names out of\par
+\pard\plain\f0\fs20 \li720 your user provisioning.\par
 \pard\plain\f0\fs20 \li720\fi-480\bullet\tab All logic lives in the service, which runs on every writable DC.\par
 \par
 \pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
@@ -88,12 +108,13 @@
 \par
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Value \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Type \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b becomes \b0  \cell }\row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 MinLength\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMinLen(<n>)\f0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireUpper\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[A-Z]")\f0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireLower\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[a-z]")\f0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireDigit\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[0-9]")\f0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireSpecial\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[^A-Za-z0-9]")\f0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ForbidAccountName\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("account")\f0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ForbidFullName\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("fullname")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 MinBits\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMinBits(<n>)\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireUpper\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[A-Z]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireLower\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[a-z]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireDigit\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[0-9]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RequireSpecial\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("[^A-Za-z0-9]")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ForbidAccountName\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("account")\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3894 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6807 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 ForbidFullName\f0  \cell }\pard\plain\f0\fs20\intbl \ql {REG_DWORD (1) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("fullname")\f0  \cell }\row}
 \pard
 \par
 \pard\plain\f0\fs20 If \f1 Policy\f0  references a missing policy, the service logs a warning; the\par
@@ -101,7 +122,7 @@
 \par
 \pard\plain\f0\fs20 \b\cf2\fs26 2.4 Banned patterns (\f1 NotLike\f0 )\cf0 \par
 \par
-\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\patterns\\<group>\\<freely chosen name>\f0 \par
+\pard\plain\f0\fs20 Path: \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\\<group>\\<freely chosen name>\f0 \par
 \par
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3026 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b  \b0  \cell }\row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3026 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 <group>\f0  \cell }\pard\plain\f0\fs20\intbl \ql {name referenced by the condition: \f1 NotLike("<group>")\f0  \cell }\row}
@@ -111,7 +132,11 @@
 \par
 \pard\plain\f0\fs20 \f1 NotLike("G")\f0  is TRUE as long as \b none\b0  of the patterns in group G appears\par
 \pard\plain\f0\fs20 in the password. A hit \u226?\u134?\u146? rule condition FALSE \u226?\u134?\u146? reject; the event log names\par
-\pard\plain\f0\fs20 the value as the reason.\par
+\pard\plain\f0\fs20 the value as the reason. A group that does not exist under\par
+\pard\plain\f0\fs20 \f1 HKLM\\SOFTWARE\\madeByDast\\ADpassSvc\\patterns\f0  contains no patterns \u226?\u128?\u148? \f1 NotLike(G)\f0  is\par
+\pard\plain\f0\fs20 then silently TRUE, and the rule scan (\u8220?Check rules\u8221?) does not validate\par
+\pard\plain\f0\fs20 NotLike group names. Make sure the pattern keys are deployed with the\par
+\pard\plain\f0\fs20 rules that reference them.\par
 \par
 \pard\plain\f0\fs20 \b\cf2\fs26 2.5 Cache (managed by the service)\cf0 \par
 \par
@@ -218,6 +243,7 @@ IsLocatedIn(g)        =  ParentDN(User)  ==  Resolve(g) \cell \row}
 \pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl PwdMatch(rx)     =  Search(Pwd, rx)              (case-sensitive)\line
 PwdNotMatch(rx)  =  \u194?\u172?Search(Pwd, rx)             (case-sensitive)\line
 PwdMinLen(n)     =  UTF8Length(Pwd) >= n\line
+PwdMinBits(n)    =  Estimate(Pwd) >= n           (see 3.6.1)\line
 NotLike(G)       =  \u194?\u172?\u226?\u136?\u131? (name,rx) \u226?\u136?\u136? Patterns(G) : Search_ci(Pwd, rx)\line
 NameNotIn(s)     =  \u194?\u172?Contains_ci(Pwd, Name_s)   (only if |Name_s| >= 3) \cell \row}
 \pard \par
@@ -226,6 +252,35 @@ NameNotIn(s)     =  \u194?\u172?Contains_ci(Pwd, Name_s)   (only if |Name_s| >= 
 \pard\plain\f0\fs20 \li720 (\f1 PwdMatch("^[A-Z]")\f0 ) while QWERTZ bans are case-insensitive.\par
 \pard\plain\f0\fs20 \li720\fi-480\bullet\tab Passwords are UTF-8 internally; \f1 PwdMinLen\f0  counts bytes. For ASCII this\par
 \pard\plain\f0\fs20 \li720 makes no difference; umlauts count 2 bytes.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs24 3.6.1 The \f1 PwdMinBits\f0  strength estimate\cf0 \par
+\par
+\pard\plain\f0\fs20 \f1 PwdMinBits(n)\f0  compares the password against a deterministic,\par
+\pard\plain\f0\fs20 dictionary-free estimate of attack cost (\u8220?bits\u8221?), in the spirit of\par
+\pard\plain\f0\fs20 zxcvbn but simplified to stay auditable and fast (O(length), no libm):\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \b Pool\b0 : the character-class mix of the password determines the\par
+\pard\plain\f0\fs20 \li720 alphabet size P \u226?\u128?\u148? lowercase 26, uppercase 26, digits 10, everything\par
+\pard\plain\f0\fs20 \li720 else (including spaces) 33 per distinct non-ASCII/punctuation class as\par
+\pard\plain\f0\fs20 \li720 a flat block. Raw cost = \f1 E \u194?\u183? log2(P)\f0  where the \b effective length\b0 \par
+\pard\plain\f0\fs20 \li720 \f1 E = min(length, 2 \u194?\u183? distinct bytes)\f0  \u226?\u128?\u148? passwords built from few\par
+\pard\plain\f0\fs20 \li720 distinct characters (\f1 uu HH uu HH uu\f0 , \f1 uuuu Hhhh \u226?\u128?\u166?\f0 ) cannot buy\par
+\pard\plain\f0\fs20 \li720 length with repetition.\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab \b Deductions\b0  (each removes whole characters\u8216? worth of entropy):\u8217?\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab a run of k identical characters (k \u226?\u137?\u165? 3) costs (k\u226?\u136?\u146?2) characters,\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab an ascending/descending alphabet or digit run of length k \u226?\u137?\u165? 3\par
+\pard\plain\f0\fs20 \li960 (\f1 abc\f0 , \f1 3456\f0 ) costs (k\u226?\u136?\u146?2) characters,\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab a keyboard walk over QWERTZ/QWERTY rows (both layouts, both\par
+\pard\plain\f0\fs20 \li960 directions) of length k \u226?\u137?\u165? 4 costs (k\u226?\u136?\u146?3) characters,\par
+\pard\plain\f0\fs20 \li960\fi-480\bullet\tab each embedded year 1900\u226?\u128?\u147?2099 (max. 2) costs 6 bits.\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab The result is floored at 0. Reference values (as measured by the\par
+\pard\plain\f0\fs20 \li720 selftest): \f1 uu HH uu HH uu\f0  \u226?\u134?\u146? 38, \f1 qwertyuiop\f0  \u226?\u134?\u146? 14, \f1 Password123!\f0  \u226?\u134?\u146?\par
+\pard\plain\f0\fs20 \li720 72, random 16 mixed \u226?\u134?\u146? \sub 105, \f1 Das ist ein echter Satz!\f0  \u226?\u134?\u146? 153.\nosupersub \par
+\par
+\pard\plain\f0\fs20 Limitations: there is \b no wordlist\b0  \u226?\u128?\u148? \f1 Password123!\f0  still estimates 72\par
+\pard\plain\f0\fs20 bits; banned words/sequences belong into \f1 patterns\\<group>\f0  + \f1 NotLike\f0 \par
+\pard\plain\f0\fs20 (section 2.4). The estimate is byte-based (UTF-8), non-ASCII characters\par
+\pard\plain\f0\fs20 count into the \u8220?other\u8221? pool.\par
 \par
 \pard\plain\f0\fs20 \b\cf2\fs26 3.7 Ties\cf0 \par
 \par
@@ -299,8 +354,9 @@ ARG      = '"' , string , '"' | number ; \cell \row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdMatch("<regex>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {regex \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {regex is found in the password \cell }\row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdNotMatch("<regex>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {regex \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {regex is \b not\b0  found \cell }\row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdMinLen(<n>)\f0  \cell }\pard\plain\f0\fs20\intbl \ql {number \u226?\u137?\u164? 65535 \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {UTF-8 length \u226?\u137?\u165? n \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 NotLike("<group>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {pattern group \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {none of the group\u8216?s patterns occurs\u8217? \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("account")\f0  / \f1 NameNotIn("fullname")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {subject \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {password does not contain the account/display name (names < 3 characters are ignored) \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PwdMinBits(<n>)\f0  \cell }\pard\plain\f0\fs20\intbl \ql {number \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {strength estimate (3.6.1) \u226?\u137?\u165? n \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 NotLike("<group>")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {pattern group \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {none of the group\u8216?s patterns occurs\u8217? \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3863 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx6797 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7937 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 NameNotIn("account")\f0  / \f1 NameNotIn("fullname")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {subject \cell }\pard\plain\f0\fs20\intbl \ql {password \cell }\pard\plain\f0\fs20\intbl \ql {password does not contain the account/display name (names < 3 characters are ignored) \cell }\row}
 \pard
 \par
 \pard\plain\f0\fs20 \b\cf2\fs26 4.4 NameNotIn in detail\cf0 \par
@@ -683,7 +739,9 @@ ARG      = '"' , string , '"' | number ; \cell \row}
 \pard\plain\f0\fs20 \b\cf2\fs26 S8 \u226?\u128?\u148? Keyboard walks and digit sequences (NotLike group \u8220?common\u8221?)\cf0 \par
 \par
 \pard\plain\f0\fs20 NIST 800-63B \u194?\u167?5.1.1.2 requires blocklists including \u8220?repetitive or\u8221?\par
-\pard\plain\f0\fs20 sequential characters\u8220?. Our NotLike group implements that:\u8221?\par
+\pard\plain\f0\fs20 sequential characters\u8220?. Our NotLike group implements that (a ready-made,\u8221?\par
+\pard\plain\f0\fs20 finer-grained keyboard group ships in \f1 examples/identitaetsklassen.reg\f0 \par
+\pard\plain\f0\fs20 as \f1 patterns\\keyboard\f0  \u226?\u128?\u148? 4-character windows of both layouts):\par
 \par
 \pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl Windows Registry Editor Version 5.00\line
 \line
@@ -944,11 +1002,18 @@ ARG      = '"' , string , '"' | number ; \cell \row}
 \pard\plain\f0\fs20 Ready-to-import example: \b \f1 examples/identitaetsklassen.reg\f0 \b0 . Three rule\par
 \pard\plain\f0\fs20 classes, separated by weight (technical 100 > administrative 90 > personal 10):\par
 \par
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Rule \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Accounts \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Requirement \b0  \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {01 (W=100) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NOT IsMemberOf("Domain Users") AND NOT IsMemberOf("Domain Admins")\f0  \u226?\u128?\u148? service accounts removed from Domain Users \cell }\pard\plain\f0\fs20\intbl \ql {Policy \f1 technical\f0 : \f1 PwdMinLen(24)\f0  + all 4 character classes \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {02 (W=90) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("Domain Admins")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {Policy \f1 administrative\f0 : \f1 PwdMinLen(16)\f0  + all 4 classes \cell }\row}
-\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1016 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5931 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {03 (W=10) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("Domain Users")\f0  \u226?\u128?\u148? everyone else \cell }\pard\plain\f0\fs20\intbl \ql {either a sentence (\f1 PwdMinLen(16)\f0  + at least one space) or a word sequence of 5\u226?\u128?\u147?6 words (\f1 PwdMatch("^(\\S+ )\{4\}\\S+$")\f0  / \f1 \{5\}\f0 ), \b and\b0  any 2 of the 4 character classes \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx999 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx5376 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Rule \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Accounts \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Requirement \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx999 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5376 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {01 (W=100) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 NOT IsMemberOf("Domain Users") AND NOT IsMemberOf("Domain Admins")\f0  \u226?\u128?\u148? service accounts removed from Domain Users \cell }\pard\plain\f0\fs20\intbl \ql {Policy \f1 technical\f0 : \f1 PwdMinLen(24)\f0  + all 4 character classes + \f1 PwdMinBits(60)\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx999 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx5376 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {02 (W=90) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("Domain Admins")\f0  \cell }\pard\plain\f0\fs20\intbl \ql {Policy \f1 administrative\f0 : \f1 PwdMinLen(16)\f0  + all 4 classes + \f1 PwdMinBits(60)\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx999 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx5376 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {03 (W=10) \cell }\pard\plain\f0\fs20\intbl \ql {\f1 IsMemberOf("Domain Users")\f0  \u226?\u128?\u148? everyone else \cell }\pard\plain\f0\fs20\intbl \ql {either a sentence (\f1 PwdMinLen(16)\f0  + at least one space) or a word sequence of 5\u226?\u128?\u147?6 words with \u226?\u137?\u165?3 characters per word and total length \u226?\u137?\u165? 20, \b and\b0  any 2 of the 4 character classes; policy \f1 personal\f0  adds \f1 PwdMinBits(60)\f0  \cell }\row}
 \pard
+\par
+\pard\plain\f0\fs20 All three rules additionally carry \f1 NotLike("keyboard")\f0  \u226?\u128?\u148? the\par
+\pard\plain\f0\fs20 \f1 patterns\\keyboard\f0  group ships 4-character windows of the QWERTZ and\par
+\pard\plain\f0\fs20 QWERTY rows (including the number row); \f1 "erty"\f0  is deliberately absent\par
+\pard\plain\f0\fs20 (it occurs inside real words such as \u8220?Liberty!\u8221?). Note the deployment\par
+\pard\plain\f0\fs20 coupling from section 2.4: import \f1 patterns\\keyboard\f0  together with the\par
+\pard\plain\f0\fs20 rules.\par
 \par
 \pard\plain\f0\fs20 The \u8220?any 2 of 4\u8221? is expressed as OR over all six pairs of\par
 \pard\plain\f0\fs20 \f1 [A-Z]\f0 , \f1 [a-z]\f0 , \f1 [0-9]\f0  and the special-character class\par
@@ -962,10 +1027,12 @@ ARG      = '"' , string , '"' | number ; \cell \row}
 \pard\plain\f0\fs20 groups don\u8216?t matter: NOT both conditions decide). Test:\u8217?\par
 \par
 \pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "Das ist ein Satz!"\line
-harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "alpha beta gamma delta epsilon" \cell \row}
+harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --pwd "uu HH uu HH uu"\line
+harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --patterns "keyboard:qwer=1;keyboard:hjkl=1" --pwd "korrekt pferd batterie schrauben lampe8" \cell \row}
 \pard \par
-\pard\plain\f0\fs20 (first TRUE \u226?\u128?\u148? sentence with upper+lower+special; second FALSE \u226?\u128?\u148? 5 words but\par
-\pard\plain\f0\fs20 only 1 of 4 classes).\par
+\pard\plain\f0\fs20 (first TRUE \u226?\u128?\u148? sentence with upper+lower+special; second FALSE \u226?\u128?\u148? 5 junk\par
+\pard\plain\f0\fs20 words, fails the \u226?\u137?\u165?3-chars-per-word and \u226?\u137?\u165?20-chars gates and the 60-bit\par
+\pard\plain\f0\fs20 estimate; third FALSE \u226?\u128?\u148? hjkl keyboard walk).\par
 \par
 \pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
 \pard \par
@@ -1069,6 +1136,12 @@ harness eval "<condition>" --dn <DN> --groups <S1,S2> --pwd <P>\line
                           (--oumap resolves KnownOU nice names at parse time,\line
                            --guidmap resolves GUIDs to DNs at evaluation time)\line
 harness validate <account> <fullname> <pwd> [set|change]   pipe test (service running)\line
+harness changepw <account> <old password> <new password>\line
+                          real password change via NetUserChangePassword\line
+                          (must run on the DC) - passes the genuine\line
+                          LSASS password filter; on failure prints the\line
+                          NetAPI status and, for restriction errors,\line
+                          where to find the rule reason in the event log\line
 harness dll <account> <fullname> <pwd> [set|change] [--dll P]  LSASS mock\line
 harness pipe validate <account> <fullname> <pwd> [set]     pipe test (as `validate`)\line
 harness pipe raw <preset>                      malformed frame presets:\line

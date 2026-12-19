@@ -1,0 +1,129 @@
+==========================================================
+ ADpass - DC-Feldtest Runbook (Fix A: LDAP_OPT_SIGN+SEAL)
+ Stand: 18.12.2026 - Deploy: nur ADpassSvc.exe, KEIN Reboot
+==========================================================
+
+VORBEREITUNG (Quellen sind uebertragen)
+----------------------------------------------------------
+1. Build:
+   build_vs2022.bat
+   Gate: 0 Warnings
+
+2. Dienst stoppen + Binary tauschen + starten:
+   net stop adpasssvc
+   copy /y C:\Temp\ADpass\Release\ADpassSvc.exe C:\Windows\System32\
+   net start adpasssvc
+
+   (Eventvwr vor dem copy schliessen, sonst blockiert er die EXE)
+
+3. Setup - Default-Passwort via ADUC setzen:
+   MichaelA  ->  Das ist ein echter Satz!
+   MichaelP  ->  Das ist ein echter Satz!
+   (regelkonform - Satz, 24 Zeichen, Leerzeichen, 3 Klassen)
+
+
+SCHRITT 1 - Logfile-Gate (der Fix-Marker)
+----------------------------------------------------------
+   type C:\ProgramData\madeByDast\ADpassSvc.log
+
+   ERWARTET (neu):
+   [dbg] adq: connected to adsynctarget.adsynctst.etzel31.com
+   ... OHNE "rootDSE FAILED" - mit signierter Session sollte die
+   rootDSE-Lesung endlich funktionieren. Falls statt dessen eine
+   Zeile "rootDSE search FAILED rc=0x... (Text)" auftaucht:
+   -> Zeile posten, der rc-Code ist der Post-mortem-Beweis
+
+
+SCHRITT 2 - Der Heiltest (der bisherige Fail-open-Fall)
+----------------------------------------------------------
+   Release\harness.exe changepw MichaelA 1stPasswort "qwertz!!Pack Esel"
+
+   ERWARTUNG: password change failed (1324) + REJECT-Event:
+   "Password for account MichaelA rejected by rule 03:
+    NotLike(keyboard/row1-qwer)"
+
+   Fall A: 1324 + REJECT  -> Fail-open geheilt! Weiter zu Schritt 3.
+   Fall B: "password changed" + Event 262 mit
+           (ldaprc=1 lasterr=0x... win32=0x...)
+           -> Signierungs-Hypothese widerlegt; ETW-Spur fahren
+              (siehe Anhang unten) und mir Logfile + Event schicken.
+
+
+SCHRITT 3 - Der Positivfall
+----------------------------------------------------------
+   Release\harness.exe changepw MichaelA 1stPasswort "Das ist ein echter Satz!"
+
+   ERWARTUNG: password changed + (bei Debug=2) ACCEPT-Event:
+   "Password for account MichaelA accepted (03)"
+
+
+SCHRITT 4 - Der ADUC-Reset-Check (letzte Plattform-Frage)
+----------------------------------------------------------
+   ADUC: Reset-Passwort fuer MichaelA auf "1stPasswort"
+
+   Frage: Blockiert ADUC jetzt (1324/Policy-Fehler + REJECT-Event),
+   oder setzt es durch (Erfolg)?
+   -> Ergebnis notieren (bestimmt die Doku zum Set-Pfad)
+
+
+SCHRITT 5 - Die Messreihe (12 Durchlaeufe, alternierend)
+----------------------------------------------------------
+   Vorher: beide Michaels per ADUC auf "Das ist ein echter Satz!"
+   (falls nach Schritt 2/3 das Kennwort anders steht)
+
+   1.  Release\harness.exe changepw MichaelA "Das ist ein echter Satz!" "qwertz!!Pack Esel"
+   2.  Release\harness.exe changepw MichaelP "Das ist ein echter Satz!" "uu HH uu HH uu"
+   3.  Release\harness.exe changepw MichaelA "Das ist ein echter Satz!" "qwertz!!Pack Esel"
+   ... (weiter alternierend bis 12)
+
+   ERWARTUNG: alle 12 -> 1324 + REJECT-Event. Zaehlen:
+   "password changed" = Fail-open-Fall (ADUC-Reset zurueck und
+   weitermachen; nach der Serie Rueckblick)
+
+   Nach jedem REJECT bleibt das Kennwort "Das ist ein echter Satz!"
+   - kein Reset noetig.
+
+
+ABSCHLUSS (nach gruener Messreihe)
+----------------------------------------------------------
+   reg add HKLM\SOFTWARE\madeByDast\ADpassSvc /v Debug /t REG_DWORD /d 0 /f
+   net accounts                                   :: minpwage notieren (falls noch 0)
+   net accounts /minpwage:1                       :: oder urspruenglicher Wert
+   type C:\ProgramData\madeByDast\ADpassSvc.log > letzter_Log-Schnitt posten
+
+
+FALL B - ETW-Spur (nur falls der Heiltest weiterhin rc=0x1)
+----------------------------------------------------------
+   reg add "HKLM\System\CurrentControlSet\Services\ldap\Tracing\ADpassSvc.exe" /f
+   net stop adpasssvc && net start adpasssvc
+   logman create trace ldapdiag -p {04e8bb9e-1a06-4a49-b569-46b7c7374a5c} -o C:\Temp\ADpass\ldap.etl -f bincirc -max 512 -ets
+   Release\harness.exe changepw MichaelA 1stPasswort "qwertz!!Pack Esel"
+   logman stop ldapdiag -ets
+   reg delete "HKLM\System\CurrentControlSet\Services\ldap\Tracing\ADpassSvc.exe" /f
+   tracerpt C:\Temp\ADpass\ldap.etl -o C:\Temp\ADpass\ldap.csv -of csv
+   -> ldap.csv hochladen
+
+   (Hinweis: falls der Provider-GUID oben nicht passt:
+    logman query providers | findstr /i ldap   -> GUID aus der Ausgabe)
+
+   Und der Kontext-Gegenprobe:
+   sc config adpasssvc obj= NetworkService
+   net stop adpasssvc && net start adpasssvc
+   Release\harness.exe changepw MichaelA 1stPasswort "qwertz!!Pack Esel"
+   :: danach zurueck:
+   sc config adpasssvc obj= LocalSystem
+   net stop adpasssvc && net start adpasssvc
+
+
+CHECKLISTE ZUM ABHAKEN
+----------------------------------------------------------
+[ ] Build: 0 Warnings
+[ ] Dienst gestoppt, EXE getauscht, gestartet
+[ ] ADUC: Default-PW (Satz) fuer beide Michaels gesetzt
+[ ] Logfile: connected + KEINE rootDSE-FAIL-Zeile
+[ ] Heiltest: 1324 + REJECT (nicht "changed")
+[ ] Positivfall: changed + ACCEPT-Event
+[ ] ADUC-Reset-Check: Blockiert ja/nein notiert
+[ ] Messreihe: 12x, Zaehler .../12 fail-open
+[ ] Debug=0, minpwage zurueckgestellt
+==========================================================
