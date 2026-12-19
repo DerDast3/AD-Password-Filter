@@ -1023,7 +1023,11 @@ Walkthrough `MusterGmbH1!` (11 characters, user under Corp):
 ### S15 — Identification classes (personal / administrative / technical)
 
 Ready-to-import example: **`examples/identitaetsklassen.reg`**. Three rule
-classes, separated by weight (technical 100 > administrative 90 > personal 10):
+classes, separated by weight (technical 100 > administrative 90 > personal 10).
+This rule set was derived from **NIS 2 / ISO 27001** password requirements —
+the original trigger for this project. It is a starting point: tune the
+classes, thresholds and policy macros to your own compliance requirements
+(the engine ships without a one-size-fits-all rule set):
 
 | Rule | Accounts | Requirement |
 |---|---|---|

@@ -926,7 +926,20 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
     Enforcement-Notizen). Build 0 W, alle 4 Binaries tragen 1.1.0.
     Offen fuer den Release-Lauf: git commit "v1.1.0: field-tested
     release" (~30 Dateien), dann wartet make_release.sh auf die
-    Certum-Binaries aus dem Zuhause-Build (DigiCert-Gate aktiv).
+    Certum-Binaries aus dem Zuhause-Build (DigiCert-Gate aktiv). 56.
+    **NIS2/ISO27001-Kontext (User-Klarstellung):** Die Feldtest-Konten
+    (MichaelA/MichaelP) und Kennwörter sind USER-DATEN - sie werden
+    nicht mit dem Projekt ausgeliefert, jeder zukuenftige Benutzer
+    hat eigene. Die Beispiel-Regeln (identitaetsklassen.reg) sind
+    dagegen die User-VOrgabe aus NIS2/ISO27001 - der Ausloeser des
+    Projekts. Dokumentiert in README (compliance-driven examples)
+    + DOKU S15. Policy-Frage "langes Random ohne Struktur" ist damit
+    eine reine User-Policy-Entscheidung (Status quo: Blank genuegt),
+    kein Projekt-Thema. README/DOKU-Diagramm auf 76 Zeichen
+    verkleinert (RTF/GUI-Wrap-Befund) + auf GitHub gepusht
+    (aa3bd05..cbf7e36 HEAD -> main - die Commits 3450ff5/dcc3ee1/
+    35a412b/4d46624/cbf7e36 waren NUR lokal, make_release pusht nur
+    den Tag!).
     COMMIT erledigt: 3450ff5 "v1.1.0: field-tested release" (41
     Dateien: Fixes #31-#50, pwdstrength, verify_sig.ps1, Runbook,
     Sample, Vorgaben.reg.txt; .gitignore um v3-zips/ct.bat/registry.txt/

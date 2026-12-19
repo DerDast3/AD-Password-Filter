@@ -204,6 +204,14 @@ policies, identity classes with keyboard-walk blocking, a complete company
 rule set), PowerShell one-liners to obtain objectSID/objectGUID,
 event-log reference and a troubleshooting checklist.
 
+**The example rules are compliance-driven:** the identity-classes example
+(`examples/identitaetsklassen.reg` — technical / administrative / personal,
+with `PwdMinBits` and keyboard-walk blocking) was derived from
+**NIS 2 and ISO 27001** password requirements — the original trigger for
+this project. It is a starting point: every organization tunes the rules
+to its own policy — ADpass ships the engine, not a one-size-fits-all rule
+set.
+
 ## Repository layout
 
 | Path | Content |
