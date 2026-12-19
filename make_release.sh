@@ -94,7 +94,7 @@ else:
 
 # Authenticode signer gate: GitHub releases need the PRIVATE certificate (Certum).
 # Company builds are signed with DigiCert and must never be uploaded (HANDOFF #51).
-ddir_off = opt_off + (112 if magic == 0x20b else 96)
+ddir_off = (pe + 24) + (112 if struct.unpack_from('<H', data, pe + 24)[0] == 0x20b else 96)
 va, csize = struct.unpack_from('<II', data, ddir_off + 4 * 8)
 signer = "none"
 if csize > 0 and va + csize <= len(data):
