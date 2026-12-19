@@ -754,8 +754,8 @@ Windows Registry Editor Version 5.00
 
 NIST 800-63B §5.1.1.2 requires blocklists including "repetitive or
 sequential characters". Our NotLike group implements that (a ready-made,
-finer-grained keyboard group ships in `examples/identitaetsklassen.reg`
-as `patterns\keyboard` — 4-character windows of both layouts):
+finer-grained `patterns\keyboard` group — 4-character windows of both
+layouts — is part of the S15 registry block):
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -1022,12 +1022,12 @@ Walkthrough `MusterGmbH1!` (11 characters, user under Corp):
 
 ### S15 — Identification classes (personal / administrative / technical)
 
-Ready-to-import example: **`examples/identitaetsklassen.reg`**. Three rule
-classes, separated by weight (technical 100 > administrative 90 > personal 10).
-This rule set was derived from **NIS 2 / ISO 27001** password requirements —
-the original trigger for this project. It is a starting point: tune the
-classes, thresholds and policy macros to your own compliance requirements
-(the engine ships without a one-size-fits-all rule set):
+Three rule classes, separated by weight (technical 100 > administrative
+90 > personal 10). This rule set was derived from **NIS 2 / ISO 27001**
+password requirements — the original trigger for this project. It is a
+starting point: tune the classes, thresholds and policy macros to your own
+compliance requirements (the engine ships without a one-size-fits-all
+rule set). Full registry block below.
 
 | Rule | Accounts | Requirement |
 |---|---|---|

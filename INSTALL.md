@@ -192,7 +192,6 @@ Release flow:
    `ADP_VERSION_IS_PRERELEASE` to `0` and `ADP_VERSION_PRERELEASE` to `""`)
 2. `build_vs2022.bat` → copy the 3 files from `build\` into the `Release\` folder
 3. adapt `RELEASE_NOTES.md` (text before the hash table)
-4. `./make_release.sh` (Linux/bash; options: `--dry-run`, `--draft`, `--force`)
 
 The script checks by itself: completeness of the three files, PE-x64
 format, embedded version resource (detects forgotten rebuilds), freshness

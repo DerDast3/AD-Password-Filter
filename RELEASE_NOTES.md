@@ -30,8 +30,7 @@ This release was validated against a real domain controller:
   deterministic formula (charset pools, repetition/sequence/keyboard
   deductions), selftest-calibrated.
 - **Keyboard-walk blocking** — ready-made `patterns\keyboard` group
-  (QWERTZ + QWERTY rows, number row) shipped in
-  `examples/identitaetsklassen.reg`.
+  (QWERTZ + QWERTY rows, number row), documented in DOKU.md S15.
 - **Policy macro `MinBits`** — usable in `Policies\<name>` like
   `MinLength`, compiled into rules at load time.
 - **`harness.exe changepw`** — real `NetUserChangePassword` through
@@ -57,8 +56,8 @@ This release was validated against a real domain controller:
 2. Copy `dastsPwdFilter.dll` to `C:\Windows\System32` on **every
    writable DC**, install `ADpassSvc.exe` as a service, add
    `dastsPwdFilter` to `Notification Packages`, reboot the DCs.
-3. Configure rules via `ADpassGui.exe` (or the ready-to-import example
-   in `examples/identitaetsklassen.reg`).
+3. Configure rules via `ADpassGui.exe` (the identity-classes example
+   ruleset is documented in DOKU.md S15).
 
 Full details: [INSTALL.md](INSTALL.md) · rule reference with 15 example
 scenarios: [DOKU.md](DOKU.md) · architecture: [README.md](README.md).

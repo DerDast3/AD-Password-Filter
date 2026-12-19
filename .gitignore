@@ -20,3 +20,9 @@ resume3
 ADpass_wldap_v*.zip
 ct.bat
 registry.txt
+examples/
+make_release.sh
+Vorgaben.reg.txt
+dast.ldif
+Computer-Account.txt
+DC-Runbook-FixA.txt
