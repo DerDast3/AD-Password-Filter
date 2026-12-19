@@ -926,7 +926,14 @@ wine build/harness.exe validate jdoe "John Doe" "TestPW1!"   # → ACCEPT (Fail-
     Enforcement-Notizen). Build 0 W, alle 4 Binaries tragen 1.1.0.
     Offen fuer den Release-Lauf: git commit "v1.1.0: field-tested
     release" (~30 Dateien), dann wartet make_release.sh auf die
-    Certum-Binaries aus dem Zuhause-Build (DigiCert-Gate aktiv). 53. **Fix #53: LSA raus,
+    Certum-Binaries aus dem Zuhause-Build (DigiCert-Gate aktiv).
+    COMMIT erledigt: 3450ff5 "v1.1.0: field-tested release" (41
+    Dateien: Fixes #31-#50, pwdstrength, verify_sig.ps1, Runbook,
+    Sample, Vorgaben.reg.txt; .gitignore um v3-zips/ct.bat/registry.txt/
+    resume3 erweitert; md2rtf/mdconvert committed - war bisher
+    untracked!). Release-Workflow von hier: User baut Zuhause (version.h
+    1.1.0 ist committed), Certum-Signiert, verify_sig.ps1, SFTP Release/,
+    dann make_release.sh --dry-run -> real. 53. **Fix #53: LSA raus,
     Zwei-Stufen wldap32 ohne konstruierte Attribute (implementiert -
     Feldverifikation offen):** Das Log (lsa lookup IMMER ~2078 ms =
     DLL-Timeout 2000 + eps) bewies den ZIRKULAeREN WAIT: LsaLookupNames2
