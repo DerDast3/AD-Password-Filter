@@ -734,6 +734,7 @@ static INT_PTR CALLBACK ab_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (ic)
             ImageList_AddIcon(iml, ic);
         TreeView_SetImageList(tree, iml, TVSIL_NORMAL);
+        TreeView_SetExtendedStyle(tree, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
         ab_start_fill(h, tree, ctx, NULL, NULL, 1);
         if (ctx->mock) {
             char pick[64];

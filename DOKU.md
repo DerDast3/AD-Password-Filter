@@ -2,7 +2,7 @@
 
 This document describes how to configure `ADpassSvc`: registry schema, the
 evaluation logic (as formulas with worked examples), the condition language
-(DSL), the built-in regex engine, and **14 practical scenarios** as regedit
+(DSL), the built-in regex engine, and **15 practical scenarios** as regedit
 export blocks — from a simple OU rule to a complete corporate rule set.
 
 Installation (build, rollout to the DCs, LSASS registration, LSASS mock test)
@@ -19,12 +19,13 @@ is covered in **[INSTALL.md](INSTALL.md)**.
 5. [Regex reference](#5-regex-reference)
 6. [Scenarios S1–S14](#6-scenarios)
 7. [Security of the pipe connection](#7-security-of-the-pipe-connection)
-8. [Appendix A: obtaining objectSID / objectGUID](#appendix-a-obtaining-objectsid--objectguid)
-9. [Appendix B: harness cheat sheet](#appendix-b-harness-cheat-sheet)
-10. [Appendix C: event log reference](#appendix-c-event-log-reference)
-11. [Appendix D: troubleshooting](#appendix-d-troubleshooting)
-12. [Appendix E: security model and limitations](#appendix-e-security-model-and-limitations)
-13. [Appendix F: encryption — considered and rejected](#appendix-f-encryption--considered-and-rejected)
+8. [Password filter API, ATTACHDLL/DETACHDLL and LSASS PPL](#8-password-filter-api-attachdlldetachdll-and-lsass-ppl)
+9. [Appendix A: obtaining objectSID / objectGUID](#appendix-a-obtaining-objectsid--objectguid)
+10. [Appendix B: harness cheat sheet](#appendix-b-harness-cheat-sheet)
+11. [Appendix C: event log reference](#appendix-c-event-log-reference)
+12. [Appendix D: troubleshooting](#appendix-d-troubleshooting)
+13. [Appendix E: security model and limitations](#appendix-e-security-model-and-limitations)
+14. [Appendix F: encryption — considered and rejected](#appendix-f-encryption--considered-and-rejected)
 
 ---
 
@@ -1130,6 +1131,123 @@ non-existent intermediate state. The DACL is the real access boundary.
 
 ---
 
+## 8. Password filter API, ATTACHDLL/DETACHDLL and LSASS PPL
+
+### 8.1 The two password filter callbacks
+
+Windows uses two separate callbacks in a password filter DLL:
+
+| Callback | When it runs | Purpose |
+|---|---|---|
+| `PasswordFilter()` | **before** the new password is stored | validates the new password; returns `TRUE`/`FALSE` |
+| `PasswordChangeNotify()` | **after** all filters accepted and the password was stored | notifies the filter about the completed change |
+
+Both callbacks receive the new plaintext password. “The password filter is
+called twice” therefore means the two callback phases, not that
+`PasswordFilter()` itself runs twice. The `SetOperation` parameter of
+`PasswordFilter()` means **set rather than change** (for example an admin
+reset), not “validation versus notification”.
+
+ADpass deliberately implements `InitializeChangeNotify()` and
+`PasswordFilter()`, but **not** `PasswordChangeNotify()`. Its purpose is
+enforcement, not change forwarding. The DLL does not write password content
+to disk, to the event log, to the pipe beyond the local DC, or to any other
+sink. If `PasswordChangeNotify()` is added later, it must be a no-op unless
+an explicit, documented forwarding feature is desired.
+
+### 8.2 ATTACHDLL and DETACHDLL
+
+`ADpassSvc.exe` can register and remove its own DLL token:
+
+```bat
+ADpassSvc.exe ATTACHDLL
+ADpassSvc.exe DETACHDLL
+```
+
+Both commands are case-insensitive. They edit only the exact
+`dastsPwdFilter` entry in
+`HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages`; all
+other entries and their order are preserved.
+
+**ATTACHDLL preconditions**
+
+1. The running `ADpassSvc.exe` is either directly in `System32` or is the
+   binary configured for the installed `ADpassSvc` service.
+2. `C:\Windows\System32\dastsPwdFilter.dll` exists.
+3. The DLL carries the madeByDast ADpass version resource (`CompanyName`,
+   `ProductName`, `FileDescription`, `InternalName` and
+   `OriginalFilename`).
+4. `Notification Packages` is missing or is `REG_MULTI_SZ`. A wrong type is
+   refused.
+5. The exact token `dastsPwdFilter` is not already present.
+
+If all preconditions pass, the token is appended. If it is already present,
+the command succeeds without writing. A missing `Notification Packages`
+value is created with only `dastsPwdFilter`.
+
+**DETACHDLL preconditions**
+
+1. `C:\Windows\System32\dastsPwdFilter.dll` exists and has the madeByDast
+   ADpass version resource.
+2. The registry value, if present, is `REG_MULTI_SZ`.
+
+Only entries whose trimmed value is `dastsPwdFilter` (case-insensitive) are
+removed; duplicates are removed as well. If nothing remains, the value is
+written as an empty `REG_MULTI_SZ`; the value itself is not deleted.
+
+Every failed precondition produces a message on **stderr** and exit code
+`1`. No registry write happens in that case. Success messages go to stdout;
+a reboot is still required because LSASS loads password filters only at
+boot.
+
+### 8.3 LSASS PPL compatibility and the service guard
+
+LSA protection (`RunAsPPL`) starts LSASS as a protected process. PPL loads
+LSA plug-ins — including password filters — only when they meet Microsoft
+signing requirements. An ordinary Authenticode certificate from DigiCert,
+Certum or another commercial CA is not sufficient. When PPL is enforced,
+`dastsPwdFilter.dll` is therefore not loaded. The DC continues to run and
+stock AD complexity applies; ADpass is simply absent from the password
+path.
+
+The DLL writes a boot marker when LSASS actually loads it:
+
+| Event | Type | Meaning |
+|---|---|---|
+| `0x4000010C` | Information | `dastsPwdFilter initialized (password filter loaded)` |
+
+At service start, before opening the pipe or contacting AD, the service
+checks:
+
+1. `dastsPwdFilter` is present in `Notification Packages`.
+2. Wininit event `12` exists in the `System` log since the last boot —
+   LSASS started as a protected process.
+3. No `0x4000010C` boot marker exists since the last boot.
+4. Optionally, CodeIntegrity events `3033`/`3063` mention
+   `dastsPwdFilter.dll` as additional evidence.
+
+If 1–3 apply, the service logs event `0xC000010D`
+(`ADP_MSG_PPL_BLOCKED`) and stops cleanly. The clean stop intentionally
+does not trigger the configured failure-restart actions; monitoring should
+watch for service `ADpassSvc` being stopped and for event `0xC000010D`.
+Starting the service again repeats the check and stops it again while the
+incompatibility exists.
+
+If `RunAsPPL=1` or `2` is configured but Wininit event `12` is not present
+yet, the service logs warning event `0x8000010E`
+(`ADP_MSG_PPL_PENDING`) and continues running. That is the warning before
+the reboot.
+
+Do **not** enable `RunAsPPL` before auditing LSA plug-ins. The Microsoft
+audit mode uses
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution
+Options\LSASS.exe`, value `AuditLevel` = `DWORD 8`; after a reboot, check
+CodeIntegrity events `3065`/`3066`. After enforcement, events `3033`/`3063`
+name modules that were refused. With UEFI lock, rollback requires
+Microsoft's opt-out tool and console access to the machine.
+
+---
+
 ## Appendix A: obtaining objectSID / objectGUID
 
 On a management system with RSAT (`ActiveDirectory` module):
@@ -1205,6 +1323,10 @@ itself at startup (EventMessageFile = service EXE).
 | 0x80000108 | ADP_MSG_CACHE | Warning | cache problems |
 | 0x40000109 | ADP_MSG_KNOWNGROUPS | Information | `Known group aliases reloaded: %1` |
 | 0x4000010A | ADP_MSG_KNOWNOU | Information | `Known OU mappings reloaded: %1` |
+| 0x4000010B | ADP_MSG_ACCEPT | Information | `Password for account %1 accepted (%2)` — only at Debug level 2 |
+| 0x4000010C | ADP_MSG_DLL_LOADED | Information | `dastsPwdFilter initialized (password filter loaded)` — boot marker |
+| 0xC000010D | ADP_MSG_PPL_BLOCKED | Error | LSASS PPL is active and the DLL cannot load; the service stopped |
+| 0x8000010E | ADP_MSG_PPL_PENDING | Warning | `RunAsPPL` is configured, but PPL is not active yet |
 
 **No event contains password content.** Rejects name account, rule ID and
 the failed predicate (e.g. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).
@@ -1241,6 +1363,10 @@ the failed predicate (e.g. `PwdMinLen(14)`, `NotLike(common/kbd-qwertz)`).
    stay unique.
 2. Architecture x64? File in `C:\Windows\System32`?
 3. Exports present? `dumpbin /EXPORTS dastsPwdFilter.dll` or `harness dll …`
+4. Is LSA protection active? Check Wininit event `12` in the `System` log
+   since the last boot. If `dastsPwdFilter` is in `Notification Packages`
+   but event `0x4000010C` is missing, the service stops with event
+   `0xC000010D`. Review CodeIntegrity events `3033`/`3063` and chapter 8.3.
 
 **Equal-weight rules:** warning event 0x80000105 — assign unique weights
 (32 bits of space).

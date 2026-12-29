@@ -24,6 +24,8 @@
 #include "rules.h"
 #include "events.h"
 #include "messages.h"
+#include "dllattach.h"
+#include "pplguard.h"
 
 #define ADP_SERVICE_NAME L"ADpassSvc"
 #define ADP_CONFIG_KEY L"SOFTWARE\\madeByDast\\ADpassSvc"
@@ -1030,6 +1032,10 @@ static void pw_adq_dbg(const char *msg)
 static int service_init(void)
 {
     adp_events_init();
+    if (ppl_guard_should_stop()) {
+        adp_events_shutdown();
+        return 2;
+    }
     adq_set_dbg(pw_adq_dbg);
     {
         /* LDAP host = FQDN of this DC, via DsGetDcName (DS_RETURN_DNS_NAME) -
@@ -1164,11 +1170,18 @@ static VOID WINAPI service_main(DWORD argc, LPWSTR *argv)
         return;
     set_status(SERVICE_START_PENDING, 5000);
 
-    if (service_init() != 0) {
-        g_status.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR;
-        g_status.dwServiceSpecificExitCode = 1;
-        set_status(SERVICE_STOPPED, 0);
-        return;
+    {
+        int init_rc = service_init();
+        if (init_rc == 2) {
+            set_status(SERVICE_STOPPED, 0);
+            return;
+        }
+        if (init_rc != 0) {
+            g_status.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR;
+            g_status.dwServiceSpecificExitCode = 1;
+            set_status(SERVICE_STOPPED, 0);
+            return;
+        }
     }
     adp_events_log(EVENTLOG_INFORMATION_TYPE, ADP_MSG_STARTED, NULL, NULL, NULL);
     set_status(SERVICE_RUNNING, 0);
@@ -1234,6 +1247,8 @@ int wmain(int argc, wchar_t **argv)
                 wprintf(L"  ADpassSvc.exe STOP         stop the service\n");
                 wprintf(L"  ADpassSvc.exe AUTO         set the start type to automatic\n");
                 wprintf(L"  ADpassSvc.exe MANUAL       set the start type to manual\n");
+                wprintf(L"  ADpassSvc.exe ATTACHDLL    add dastsPwdFilter to Notification Packages\n");
+                wprintf(L"  ADpassSvc.exe DETACHDLL    remove dastsPwdFilter from Notification Packages\n");
                 wprintf(L"  ADpassSvc.exe --help       this help\n");
                 return 0;
             }
@@ -1264,6 +1279,16 @@ int wmain(int argc, wchar_t **argv)
             }
             if (_wcsicmp(argv[i], L"MANUAL") == 0) {
                 rc |= svc_set_start_type(SERVICE_DEMAND_START, L"manual");
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"ATTACHDLL") == 0) {
+                rc |= svc_attach_dll();
+                handled = 1;
+                continue;
+            }
+            if (_wcsicmp(argv[i], L"DETACHDLL") == 0) {
+                rc |= svc_detach_dll();
                 handled = 1;
                 continue;
             }

@@ -20,6 +20,7 @@
 #define IDC_APPLY       1003
 #define IDC_CANCEL      1004
 #define IDC_REFRESH     1005
+#define IDC_BRAND_TITLE 1006
 
 #define IDC_R_LIST      2001
 #define IDC_R_ADD       2002

@@ -69,6 +69,12 @@ LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
 - **Safe by design** — fail-open at every layer, pipe DACL limited to
   SYSTEM/Administrators, zeroed password buffers, event-log diagnostics
   without password content, random in-memory stop token for clean shutdown.
+  The DLL implements `PasswordFilter` enforcement only; `PasswordChangeNotify`
+  is deliberately not implemented.
+- **LSASS PPL guard** — LSA protection blocks non-Microsoft password filters.
+  The DLL logs a load marker when LSASS really loaded it; if PPL then blocks
+  the DLL, the service logs an error event and stops cleanly instead of
+  pretending the rules are enforced.
 - **Multithreaded service** — overlapped pipe accept loop, configurable
   client cap; one slow evaluation never blocks other DCs' password changes.
 - **Machine accounts are exempt by design** — computer/trust accounts
@@ -164,6 +170,8 @@ make all                &rem Linux cross build (mingw-w64 x86_64)
 The service manages itself: `ADpassSvc.exe INSTALL START` (elevated)
 creates and starts it with automatic start, description and failure-restart
 actions — no `sc` needed. `STOP`, `UNINSTALL`, `AUTO`, `MANUAL` likewise.
+`ATTACHDLL` / `DETACHDLL` add or remove only the `dastsPwdFilter` entry in
+`Notification Packages` after verifying the System32 DLL's version resource.
 Quick interactive test without installing anything (on Windows):
 `ADpassSvc.exe RUN` runs the service on the console.
 
@@ -171,7 +179,8 @@ Deploy (condensed — full details in [INSTALL.md](INSTALL.md)):
 
 1. copy `dastsPwdFilter.dll` to `C:\Windows\System32`
 2. install `ADpassSvc.exe` as a service and start it
-3. add `dastsPwdFilter` to `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages`
+3. run `ADpassSvc.exe ATTACHDLL` (or add `dastsPwdFilter` to
+   `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages`)
 4. reboot **every writable DC**
 
 Test safely **before** touching LSASS:

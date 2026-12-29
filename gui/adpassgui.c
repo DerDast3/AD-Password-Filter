@@ -22,6 +22,7 @@
 #include "../common/util.h"
 #include "../common/sids.h"
 #include "../common/rex.h"
+#include "../common/pwdstrength.h"
 #include "../pwsvc/rules.h"
 
 #ifdef __GNUC__
@@ -103,6 +104,7 @@ static int g_dirty = 0;
 static HWND g_main, g_tab;
 static HWND g_tabWnd[NTAB];
 static HINSTANCE g_hInst;
+static HFONT g_title_font, g_mono_font;
 static int g_suppressEdit = 0;
 
 static int g_selRules = -1, g_selPolicies = -1, g_selGroup = -1, g_selVal = -1, g_selKG = -1, g_selOU = -1;
@@ -264,6 +266,86 @@ static void MarkDirty(void)
 static HWND Dlg(int tab, int id)
 {
     return GetDlgItem(g_tabWnd[tab], id);
+}
+
+static HFONT derive_dialog_font(HWND h, int height_pct, LONG weight, const wchar_t *face)
+{
+    HFONT base = (HFONT)SendMessageW(h, WM_GETFONT, 0, 0);
+    LOGFONTW lf;
+    LONG height;
+    int negative;
+
+    if (!base || GetObjectW(base, sizeof(lf), &lf) != sizeof(lf))
+        return NULL;
+    if (height_pct != 100) {
+        negative = lf.lfHeight < 0;
+        height = negative ? -lf.lfHeight : lf.lfHeight;
+        height = (LONG)(((LONGLONG)height * height_pct + 50) / 100);
+        if (height < 1)
+            height = 1;
+        lf.lfHeight = negative ? -height : height;
+    }
+    if (weight > 0)
+        lf.lfWeight = weight;
+    if (face) {
+        wcsncpy(lf.lfFaceName, face, LF_FACESIZE - 1);
+        lf.lfFaceName[LF_FACESIZE - 1] = 0;
+    }
+    return CreateFontIndirectW(&lf);
+}
+
+static void set_derived_font(int tab, int id, HFONT font)
+{
+    if (font)
+        SendMessageW(Dlg(tab, id), WM_SETFONT, (WPARAM)font, TRUE);
+}
+
+static BOOL CALLBACK decorative_group_back(HWND child, LPARAM lp)
+{
+    wchar_t cls[16];
+    LONG style;
+
+    (void)lp;
+    GetClassNameW(child, cls, 16);
+    style = (LONG)GetWindowLongPtrW(child, GWL_STYLE);
+    if (wcscmp(cls, L"Button") == 0 && (style & BS_TYPEMASK) == BS_GROUPBOX)
+        SetWindowPos(child, HWND_BOTTOM, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    return TRUE;
+}
+
+static void visual_styles_init(HWND h)
+{
+    const DWORD list_style = LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT;
+    int i;
+
+    for (i = 0; i < NTAB; i++)
+        if (g_tabWnd[i])
+            EnumChildWindows(g_tabWnd[i], decorative_group_back, 0);
+    g_title_font = derive_dialog_font(h, 125, FW_SEMIBOLD, NULL);
+    if (g_title_font)
+        SendMessageW(GetDlgItem(h, IDC_BRAND_TITLE), WM_SETFONT,
+                     (WPARAM)g_title_font, TRUE);
+    g_mono_font = derive_dialog_font(Dlg(0, IDC_R_COND), 100, 0, L"Consolas");
+    set_derived_font(0, IDC_R_COND, g_mono_font);
+    set_derived_font(2, IDC_V_REGEX, g_mono_font);
+    set_derived_font(6, IDC_T_COND, g_mono_font);
+    set_derived_font(6, IDC_T_OUT, g_mono_font);
+    ListView_SetExtendedListViewStyle(Dlg(2, IDC_V_LIST), list_style);
+    ListView_SetExtendedListViewStyle(Dlg(3, IDC_OU_LIST),
+                                      list_style | LVS_EX_GRIDLINES);
+    ListView_SetExtendedListViewStyle(Dlg(4, IDC_K_LIST),
+                                      list_style | LVS_EX_GRIDLINES);
+}
+
+static void visual_styles_destroy(void)
+{
+    if (g_title_font)
+        DeleteObject(g_title_font);
+    if (g_mono_font)
+        DeleteObject(g_mono_font);
+    g_title_font = NULL;
+    g_mono_font = NULL;
 }
 
 static void get_edit_utf8(HWND parent, int id, char *out, size_t cap)
@@ -1819,6 +1901,32 @@ static void gui_append_policy_terms(int ruleIdx, char *full, size_t cap)
     }
 }
 
+static void gui_test_sample_block(char *sample, size_t cap,
+                                  const char *acc, const char *full,
+                                  const char *dn, const char *groups,
+                                  const char *domain, const char *pwd)
+{
+    char abuf[64] = "-", fbuf[128] = "-", dbuf[512] = "-", sbuf[128] = "-";
+    int bits;
+
+    if (acc[0]) {
+        snprintf(abuf, sizeof(abuf), "%s", acc);
+        snprintf(fbuf, sizeof(fbuf), "%s", full);
+    }
+    if (dn[0])
+        snprintf(dbuf, sizeof(dbuf), "%s", dn);
+    if (domain[0])
+        snprintf(sbuf, sizeof(sbuf), "%s", domain);
+    bits = adp_pwd_bits(pwd, strlen(pwd));
+    _snprintf(sample, cap - 1,
+              "Sample data:\r\n  Account:     %s\r\n  Fullname:    %s\r\n  DN:          %s\r\n"
+              "  Groups:      %s\r\n  Domain SID:  %s\r\n  Password:    <length %d, not shown>\r\n"
+              "  Bits:        %d (estimate)\r\n",
+              abuf, fbuf, dbuf, groups[0] ? groups : "-", sbuf,
+              pwd[0] ? (int)strlen(pwd) : 0, bits);
+    sample[cap - 1] = 0;
+}
+
 static INT_PTR CALLBACK rules_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
@@ -2844,28 +2952,7 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     if (dlen < sizeof(detail) - 1)
                         strncat(detail, line, sizeof(detail) - dlen - 1);
                 }
-                {
-                    /* sample data block FIRST - a faithful copy of the DIALOG
-                       FIELDS (the user may have edited them manually), easy
-                       to copy back for a bug report; the password is shown
-                       as length only */
-                    char abuf[64] = "-", fbuf[128] = "-", dbuf[512] = "-", sbuf[128] = "-";
-
-                    if (acc[0]) {
-                        snprintf(abuf, sizeof(abuf), "%s", acc);
-                        snprintf(fbuf, sizeof(fbuf), "%s", full);
-                    }
-                    if (dn[0])
-                        snprintf(dbuf, sizeof(dbuf), "%s", dn);
-                    if (domain[0])
-                        snprintf(sbuf, sizeof(sbuf), "%s", domain);
-                    _snprintf(sample, sizeof(sample) - 1,
-                              "Sample data:\r\n  Account:     %s\r\n  Fullname:    %s\r\n  DN:          %s\r\n"
-                              "  Groups:      %s\r\n  Domain SID:  %s\r\n  Password:    <length %d, not shown>\r\n",
-                              abuf, fbuf, dbuf, groups[0] ? groups : "-", sbuf,
-                              pwd[0] ? (int)strlen(pwd) : 0);
-                    sample[sizeof(sample) - 1] = 0;
-                }
+                gui_test_sample_block(sample, sizeof(sample), acc, full, dn, groups, domain, pwd);
                 if (g_nrules == 0) {
                     snprintf(out, sizeof(out), "No rules defined - the service would ACCEPT (fail-open).");
                 } else {
@@ -2921,16 +3008,46 @@ static INT_PTR CALLBACK test_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
             ast = adp_parse_condition(cond, perr, sizeof(perr));
             {
-                uint16_t *w = NULL;
-                size_t n = 0;
-                if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
-                    SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)w);
-                    free(w);
+                char sample[1024];
+
+                gui_test_sample_block(sample, sizeof(sample), acc, full, dn, groups, domain, pwd);
+
+                if (!ast) {
+                    _snprintf(out, sizeof(out), "%s\r\nParse error: %s\r\n", sample, perr);
+                } else {
+                    adp_rule *rule = adp_rules_add(&rules, "test", 0, ast);
+                    int result;
+
+                    if (!rule) {
+                        adp_node_free(ast);
+                        _snprintf(out, sizeof(out), "%s\r\nInternal error: could not build the test rule.\r\n", sample);
+                    } else {
+                        result = adp_rule_evaluate(rule, &ctx);
+                        _snprintf(out, sizeof(out),
+                                  "%s\r\nCondition result: %s\r\n%s%s\r\nThe service would %s this password.\r\n",
+                                  sample,
+                                  result == 1 ? "TRUE" : "FALSE",
+                                  result == 0 ? "Failed predicate: " : "",
+                                  result == 0 ? ctx.reason : "",
+                                  result == 1 ? "ACCEPT" : "REJECT");
+                        adp_rules_free(rules);
+                        rules = NULL;
+                    }
                 }
+                dbg_logf("test single-condition result:\r\n%s", out);
+                gui_test_free_dns();
+                {
+                    uint16_t *w = NULL;
+                    size_t n = 0;
+                    if (adp_utf8_to_utf16(out, strlen(out), &w, &n) == 0 && w) {
+                        SetWindowTextW(Dlg(6, IDC_T_OUT), (const wchar_t *)w);
+                        free(w);
+                    }
+                }
+                while (nsids > 0)
+                    adp_sid_free(&sids[--nsids]);
+                break;
             }
-            while (nsids > 0)
-                adp_sid_free(&sids[--nsids]);
-            break;
         }
         }
         break;
@@ -2968,6 +3085,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         g_tabWnd[5] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_SERVICE), h, service_proc, 0);
         g_tabWnd[6] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_TEST), h, test_proc, 0);
         g_tabWnd[7] = GuiCreateDialogParam(g_hInst, MAKEINTRESOURCEW(IDD_HELP), h, help_proc, 0);
+        visual_styles_init(h);
         {
             /* scripted test hook: run the Test tab's Evaluate with an empty
                condition (= all rules) after startup */
@@ -2997,6 +3115,16 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         rules_load_ui(g_selRules);
         select_first_entries();
         purge_queued_edit_commands();
+        {
+            char evalcond[512];
+            if (GetEnvironmentVariableA("ADPASS_GUI_EVAL_COND", evalcond, sizeof(evalcond)) > 0 && evalcond[0]) {
+                char evalpwd[512];
+                if (GetEnvironmentVariableA("ADPASS_GUI_EVAL_PWD", evalpwd, sizeof(evalpwd)) > 0)
+                    set_edit_utf8(g_tabWnd[6], IDC_T_PWD, evalpwd);
+                set_edit_utf8(g_tabWnd[6], IDC_T_COND, evalcond);
+                SendMessageW(g_tabWnd[6], WM_COMMAND, MAKEWPARAM(IDC_T_EVAL, 0), 0);
+            }
+        }
         {
             wchar_t tabenv[16];
             if (GetEnvironmentVariableW(L"ADPASS_GUI_TAB", tabenv, 16) > 0) {
@@ -3069,6 +3197,9 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_DESTROY:
         PostQuitMessage(0);
+        break;
+    case WM_NCDESTROY:
+        visual_styles_destroy();
         break;
     }
     return 0;

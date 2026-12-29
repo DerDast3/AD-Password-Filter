@@ -17,6 +17,7 @@ tmp/
 mybuild.log
 drwtsn32.log
 resume3
+resume*
 ADpass_wldap_v*.zip
 ct.bat
 registry.txt
@@ -29,3 +30,11 @@ DC-Runbook-FixA.txt
 HANDOFF.md
 SampleServiceToReadAd.c
 tools/verify_sig.ps1
+
+website/
+
+AD-Test-Runbook-*.md
+
+SESSION-HANDOFF-*.md
+
+adpass-*.zip

@@ -1318,6 +1318,61 @@ static void selftest(void)
     exit(g_fails != 0);
 }
 
+#ifdef _WIN32
+typedef struct {
+    int id;
+    HWND found;
+} gui_hit_find;
+
+static BOOL CALLBACK gui_hit_find_control(HWND h, LPARAM lp)
+{
+    gui_hit_find *find = (gui_hit_find *)lp;
+
+    if (GetDlgCtrlID(h) == find->id) {
+        find->found = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static int cmd_gui_hit_test(int id)
+{
+    HWND mainwnd = FindWindowW(NULL, L"madeByDast ADpass - registry editor");
+    gui_hit_find find;
+    RECT r;
+    POINT p;
+    HWND hit;
+    char cls[64] = "";
+    int hit_id = 0;
+
+    if (!mainwnd) {
+        printf("GUI HIT FAIL: main window not found\n");
+        return 1;
+    }
+    find.id = id;
+    find.found = NULL;
+    EnumChildWindows(mainwnd, gui_hit_find_control, (LPARAM)&find);
+    if (!find.found || !IsWindowVisible(find.found)) {
+        printf("GUI HIT FAIL: control %d not found or not visible\n", id);
+        return 1;
+    }
+    GetWindowRect(find.found, &r);
+    p.x = (r.left + r.right) / 2;
+    p.y = (r.top + r.bottom) / 2;
+    hit = WindowFromPoint(p);
+    if (hit) {
+        hit_id = GetDlgCtrlID(hit);
+        GetClassNameA(hit, cls, sizeof(cls));
+    }
+    if (hit != find.found) {
+        printf("GUI HIT FAIL: control %d covered by id=%d class=%s\n", id, hit_id, cls);
+        return 1;
+    }
+    printf("GUI HIT OK id=%d\n", id);
+    return 0;
+}
+#endif
+
 static int real_main(int argc, char **argv)
 {
 
@@ -1339,6 +1394,7 @@ static int real_main(int argc, char **argv)
                "  harness stop [token]\n"
 #ifdef _WIN32
                "  harness mockserver  (impostor pipe to verify the DLL server check)\n"
+               "  harness gui-hit-test <control-id>\n"
 #endif
 
 #endif
@@ -1539,6 +1595,11 @@ static int real_main(int argc, char **argv)
         return cmd_pipe(argc, argv);
     if (strcmp(argv[1], "mockserver") == 0)
         return cmd_mockserver();
+    if (strcmp(argv[1], "gui-hit-test") == 0) {
+        if (argc < 3)
+            return 2;
+        return cmd_gui_hit_test((int)strtol(argv[2], NULL, 10));
+    }
 #endif
     printf("unknown mode %s\n", argv[1]);
     return 2;

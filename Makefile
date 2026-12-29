@@ -26,8 +26,8 @@ build/ver_app.o: common/version_app.rc common/version.h | build
 build/dastsPwdFilter.dll: pwdfilter/pwdfilter.c pwdfilter/pipeclient.c pwdfilter/dastsPwdFilter.def $(COMMON) build/ver_dll.o | build
 	$(CC) $(CFLAGS) -shared -o $@ pwdfilter/pwdfilter.c pwdfilter/pipeclient.c $(COMMON) build/ver_dll.o pwdfilter/dastsPwdFilter.def -static -static-libgcc -lkernel32 -ladvapi32
 
-build/ADpassSvc.exe: pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o | build
-	$(CC) $(WINCFLAGS) -o $@ pwsvc/pwsvc.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/knownou.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o -static -ladvapi32 -lwldap32 -lbcrypt -lkernel32 -lws2_32 -lnetapi32
+build/ADpassSvc.exe: pwsvc/pwsvc.c pwsvc/dllattach.c pwsvc/pplguard.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o | build
+	$(CC) $(WINCFLAGS) -o $@ pwsvc/pwsvc.c pwsvc/dllattach.c pwsvc/pplguard.c pwsvc/adquery.c pwsvc/cache.c pwsvc/knowngroups.c pwsvc/knownou.c pwsvc/patterns.c pwsvc/rules.c pwsvc/events.c common/sids_win.c $(COMMON) build/msg.o build/ver_app.o -static -ladvapi32 -lwldap32 -lbcrypt -lkernel32 -lws2_32 -lnetapi32 -lversion -lwevtapi
 
 build/harness.exe: test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o | build
 	$(CC) $(WINCFLAGS) -o $@ test/harness.c pwdfilter/pipeclient.c common/sids_win.c pwsvc/rules.c $(COMMON) build/ver_app.o -static -ladvapi32 -lkernel32 -lnetapi32

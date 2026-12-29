@@ -2,7 +2,7 @@
 \par
 \pard\plain\f0\fs20 This document describes how to configure \f1 ADpassSvc\f0 : registry schema, the\par
 \pard\plain\f0\fs20 evaluation logic (as formulas with worked examples), the condition language\par
-\pard\plain\f0\fs20 (DSL), the built-in regex engine, and \b 14 practical scenarios\b0  as regedit\par
+\pard\plain\f0\fs20 (DSL), the built-in regex engine, and \b 15 practical scenarios\b0  as regedit\par
 \pard\plain\f0\fs20 export blocks \u226?\u128?\u148? from a simple OU rule to a complete corporate rule set.\par
 \par
 \pard\plain\f0\fs20 Installation (build, rollout to the DCs, LSASS registration, LSASS mock test)\par
@@ -19,12 +19,13 @@
 \pard\plain\f0\fs20 \li720\fi-480 5.\tab {\field{\*\fldinst{HYPERLINK "#5-regex-reference"}}{\fldrslt{\cf5\ul Regex reference (#5-regex-reference)\cf0}}}\par
 \pard\plain\f0\fs20 \li720\fi-480 6.\tab {\field{\*\fldinst{HYPERLINK "#6-scenarios"}}{\fldrslt{\cf5\ul Scenarios S1\u226?\u128?\u147?S14 (#6-scenarios)\cf0}}}\par
 \pard\plain\f0\fs20 \li720\fi-480 7.\tab {\field{\*\fldinst{HYPERLINK "#7-security-of-the-pipe-connection"}}{\fldrslt{\cf5\ul Security of the pipe connection (#7-security-of-the-pipe-connection)\cf0}}}\par
-\pard\plain\f0\fs20 \li720\fi-480 8.\tab {\field{\*\fldinst{HYPERLINK "#appendix-a-obtaining-objectsid--objectguid"}}{\fldrslt{\cf5\ul Appendix A: obtaining objectSID / objectGUID (#appendix-a-obtaining-objectsid--objectguid)\cf0}}}\par
-\pard\plain\f0\fs20 \li720\fi-480 9.\tab {\field{\*\fldinst{HYPERLINK "#appendix-b-harness-cheat-sheet"}}{\fldrslt{\cf5\ul Appendix B: harness cheat sheet (#appendix-b-harness-cheat-sheet)\cf0}}}\par
-\pard\plain\f0\fs20 \li720\fi-480 10.\tab {\field{\*\fldinst{HYPERLINK "#appendix-c-event-log-reference"}}{\fldrslt{\cf5\ul Appendix C: event log reference (#appendix-c-event-log-reference)\cf0}}}\par
-\pard\plain\f0\fs20 \li720\fi-480 11.\tab {\field{\*\fldinst{HYPERLINK "#appendix-d-troubleshooting"}}{\fldrslt{\cf5\ul Appendix D: troubleshooting (#appendix-d-troubleshooting)\cf0}}}\par
-\pard\plain\f0\fs20 \li720\fi-480 12.\tab {\field{\*\fldinst{HYPERLINK "#appendix-e-security-model-and-limitations"}}{\fldrslt{\cf5\ul Appendix E: security model and limitations (#appendix-e-security-model-and-limitations)\cf0}}}\par
-\pard\plain\f0\fs20 \li720\fi-480 13.\tab {\field{\*\fldinst{HYPERLINK "#appendix-f-encryption--considered-and-rejected"}}{\fldrslt{\cf5\ul Appendix F: encryption \u226?\u128?\u148? considered and rejected (#appendix-f-encryption--considered-and-rejected)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 8.\tab {\field{\*\fldinst{HYPERLINK "#8-password-filter-api-attachdlldetachdll-and-lsass-ppl"}}{\fldrslt{\cf5\ul Password filter API, ATTACHDLL/DETACHDLL and LSASS PPL (#8-password-filter-api-attachdlldetachdll-and-lsass-ppl)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 9.\tab {\field{\*\fldinst{HYPERLINK "#appendix-a-obtaining-objectsid--objectguid"}}{\fldrslt{\cf5\ul Appendix A: obtaining objectSID / objectGUID (#appendix-a-obtaining-objectsid--objectguid)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 10.\tab {\field{\*\fldinst{HYPERLINK "#appendix-b-harness-cheat-sheet"}}{\fldrslt{\cf5\ul Appendix B: harness cheat sheet (#appendix-b-harness-cheat-sheet)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 11.\tab {\field{\*\fldinst{HYPERLINK "#appendix-c-event-log-reference"}}{\fldrslt{\cf5\ul Appendix C: event log reference (#appendix-c-event-log-reference)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 12.\tab {\field{\*\fldinst{HYPERLINK "#appendix-d-troubleshooting"}}{\fldrslt{\cf5\ul Appendix D: troubleshooting (#appendix-d-troubleshooting)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 13.\tab {\field{\*\fldinst{HYPERLINK "#appendix-e-security-model-and-limitations"}}{\fldrslt{\cf5\ul Appendix E: security model and limitations (#appendix-e-security-model-and-limitations)\cf0}}}\par
+\pard\plain\f0\fs20 \li720\fi-480 14.\tab {\field{\*\fldinst{HYPERLINK "#appendix-f-encryption--considered-and-rejected"}}{\fldrslt{\cf5\ul Appendix F: encryption \u226?\u128?\u148? considered and rejected (#appendix-f-encryption--considered-and-rejected)\cf0}}}\par
 \par
 \pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
 \pard \par
@@ -1108,6 +1109,122 @@ harness eval "<rule 03 condition>" --groups S-1-5-21-100-200-300-513 --patterns 
 \par
 \pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
 \pard \par
+\pard\plain\f0\fs20 \b\cf1\fs28 8. Password filter API, ATTACHDLL/DETACHDLL and LSASS PPL\cf0 \par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 8.1 The two password filter callbacks\cf0 \par
+\par
+\pard\plain\f0\fs20 Windows uses two separate callbacks in a password filter DLL:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx2610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx7554 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Callback \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b When it runs \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Purpose \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx2610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx7554 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PasswordFilter()\f0  \cell }\pard\plain\f0\fs20\intbl \ql {\b before\b0  the new password is stored \cell }\pard\plain\f0\fs20\intbl \ql {validates the new password; returns \f1 TRUE\f0 /\f1 FALSE\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx2610 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx7554 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 PasswordChangeNotify()\f0  \cell }\pard\plain\f0\fs20\intbl \ql {\b after\b0  all filters accepted and the password was stored \cell }\pard\plain\f0\fs20\intbl \ql {notifies the filter about the completed change \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 Both callbacks receive the new plaintext password. \u226?\u128?\u156?The password filter is\par
+\pard\plain\f0\fs20 called twice\u226?\u128?\u157? therefore means the two callback phases, not that\par
+\pard\plain\f0\fs20 \f1 PasswordFilter()\f0  itself runs twice. The \f1 SetOperation\f0  parameter of\par
+\pard\plain\f0\fs20 \f1 PasswordFilter()\f0  means \b set rather than change\b0  (for example an admin\par
+\pard\plain\f0\fs20 reset), not \u226?\u128?\u156?validation versus notification\u226?\u128?\u157?.\par
+\par
+\pard\plain\f0\fs20 ADpass deliberately implements \f1 InitializeChangeNotify()\f0  and\par
+\pard\plain\f0\fs20 \f1 PasswordFilter()\f0 , but \b not\b0  \f1 PasswordChangeNotify()\f0 . Its purpose is\par
+\pard\plain\f0\fs20 enforcement, not change forwarding. The DLL does not write password content\par
+\pard\plain\f0\fs20 to disk, to the event log, to the pipe beyond the local DC, or to any other\par
+\pard\plain\f0\fs20 sink. If \f1 PasswordChangeNotify()\f0  is added later, it must be a no-op unless\par
+\pard\plain\f0\fs20 an explicit, documented forwarding feature is desired.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 8.2 ATTACHDLL and DETACHDLL\cf0 \par
+\par
+\pard\plain\f0\fs20 \f1 ADpassSvc.exe\f0  can register and remove its own DLL token:\par
+\par
+\pard {\trowd \trgaph80 \trleft0 \clvertalt \clcbpat8 \cellx11880 \pard\plain\f1\fs18\intbl ADpassSvc.exe ATTACHDLL\line
+ADpassSvc.exe DETACHDLL\line
+ \cell \row}
+\pard \par
+\pard\plain\f0\fs20 Both commands are case-insensitive. They edit only the exact\par
+\pard\plain\f0\fs20 \f1 dastsPwdFilter\f0  entry in\par
+\pard\plain\f0\fs20 \f1 HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\Notification Packages\f0 ; all\par
+\pard\plain\f0\fs20 other entries and their order are preserved.\par
+\par
+\pard\plain\f0\fs20 \b ATTACHDLL preconditions\b0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab The running \f1 ADpassSvc.exe\f0  is either directly in \f1 System32\f0  or is the\par
+\pard\plain\f0\fs20 \li720 binary configured for the installed \f1 ADpassSvc\f0  service.\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab \f1 C:\\Windows\\System32\\dastsPwdFilter.dll\f0  exists.\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab The DLL carries the madeByDast ADpass version resource (\f1 CompanyName\f0 ,\par
+\pard\plain\f0\fs20 \li720 \f1 ProductName\f0 , \f1 FileDescription\f0 , \f1 InternalName\f0  and\par
+\pard\plain\f0\fs20 \li720 \f1 OriginalFilename\f0 ).\par
+\pard\plain\f0\fs20 \li720\fi-480 4.\tab \f1 Notification Packages\f0  is missing or is \f1 REG_MULTI_SZ\f0 . A wrong type is\par
+\pard\plain\f0\fs20 \li720 refused.\par
+\pard\plain\f0\fs20 \li720\fi-480 5.\tab The exact token \f1 dastsPwdFilter\f0  is not already present.\par
+\par
+\pard\plain\f0\fs20 If all preconditions pass, the token is appended. If it is already present,\par
+\pard\plain\f0\fs20 the command succeeds without writing. A missing \f1 Notification Packages\f0 \par
+\pard\plain\f0\fs20 value is created with only \f1 dastsPwdFilter\f0 .\par
+\par
+\pard\plain\f0\fs20 \b DETACHDLL preconditions\b0 \par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \f1 C:\\Windows\\System32\\dastsPwdFilter.dll\f0  exists and has the madeByDast\par
+\pard\plain\f0\fs20 \li720 ADpass version resource.\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab The registry value, if present, is \f1 REG_MULTI_SZ\f0 .\par
+\par
+\pard\plain\f0\fs20 Only entries whose trimmed value is \f1 dastsPwdFilter\f0  (case-insensitive) are\par
+\pard\plain\f0\fs20 removed; duplicates are removed as well. If nothing remains, the value is\par
+\pard\plain\f0\fs20 written as an empty \f1 REG_MULTI_SZ\f0 ; the value itself is not deleted.\par
+\par
+\pard\plain\f0\fs20 Every failed precondition produces a message on \b stderr\b0  and exit code\par
+\pard\plain\f0\fs20 \f1 1\f0 . No registry write happens in that case. Success messages go to stdout;\par
+\pard\plain\f0\fs20 a reboot is still required because LSASS loads password filters only at\par
+\pard\plain\f0\fs20 boot.\par
+\par
+\pard\plain\f0\fs20 \b\cf2\fs26 8.3 LSASS PPL compatibility and the service guard\cf0 \par
+\par
+\pard\plain\f0\fs20 LSA protection (\f1 RunAsPPL\f0 ) starts LSASS as a protected process. PPL loads\par
+\pard\plain\f0\fs20 LSA plug-ins \u226?\u128?\u148? including password filters \u226?\u128?\u148? only when they meet Microsoft\par
+\pard\plain\f0\fs20 signing requirements. An ordinary Authenticode certificate from DigiCert,\par
+\pard\plain\f0\fs20 Certum or another commercial CA is not sufficient. When PPL is enforced,\par
+\pard\plain\f0\fs20 \f1 dastsPwdFilter.dll\f0  is therefore not loaded. The DC continues to run and\par
+\pard\plain\f0\fs20 stock AD complexity applies; ADpass is simply absent from the password\par
+\pard\plain\f0\fs20 path.\par
+\par
+\pard\plain\f0\fs20 The DLL writes a boot marker when LSASS actually loads it:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx1895 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx3938 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Event \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Type \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Meaning \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1895 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3938 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 0x4000010C\f0  \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 dastsPwdFilter initialized (password filter loaded)\f0  \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 At service start, before opening the pipe or contacting AD, the service\par
+\pard\plain\f0\fs20 checks:\par
+\par
+\pard\plain\f0\fs20 \li720\fi-480 1.\tab \f1 dastsPwdFilter\f0  is present in \f1 Notification Packages\f0 .\par
+\pard\plain\f0\fs20 \li720\fi-480 2.\tab Wininit event \f1 12\f0  exists in the \f1 System\f0  log since the last boot \u226?\u128?\u148?\par
+\pard\plain\f0\fs20 \li720 LSASS started as a protected process.\par
+\pard\plain\f0\fs20 \li720\fi-480 3.\tab No \f1 0x4000010C\f0  boot marker exists since the last boot.\par
+\pard\plain\f0\fs20 \li720\fi-480 4.\tab Optionally, CodeIntegrity events \f1 3033\f0 /\f1 3063\f0  mention\par
+\pard\plain\f0\fs20 \li720 \f1 dastsPwdFilter.dll\f0  as additional evidence.\par
+\par
+\pard\plain\f0\fs20 If 1\u226?\u128?\u147?3 apply, the service logs event \f1 0xC000010D\f0 \par
+\pard\plain\f0\fs20 (\f1 ADP_MSG_PPL_BLOCKED\f0 ) and stops cleanly. The clean stop intentionally\par
+\pard\plain\f0\fs20 does not trigger the configured failure-restart actions; monitoring should\par
+\pard\plain\f0\fs20 watch for service \f1 ADpassSvc\f0  being stopped and for event \f1 0xC000010D\f0 .\par
+\pard\plain\f0\fs20 Starting the service again repeats the check and stops it again while the\par
+\pard\plain\f0\fs20 incompatibility exists.\par
+\par
+\pard\plain\f0\fs20 If \f1 RunAsPPL=1\f0  or \f1 2\f0  is configured but Wininit event \f1 12\f0  is not present\par
+\pard\plain\f0\fs20 yet, the service logs warning event \f1 0x8000010E\f0 \par
+\pard\plain\f0\fs20 (\f1 ADP_MSG_PPL_PENDING\f0 ) and continues running. That is the warning before\par
+\pard\plain\f0\fs20 the reboot.\par
+\par
+\pard\plain\f0\fs20 Do \b not\b0  enable \f1 RunAsPPL\f0  before auditing LSA plug-ins. The Microsoft\par
+\pard\plain\f0\fs20 audit mode uses\par
+\pard\plain\f0\fs20 `HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution\par
+\pard\plain\f0\fs20 Options\\LSASS.exe\f1 , value \f0 AuditLevel\f1  = \f0 DWORD 8`; after a reboot, check\par
+\pard\plain\f0\fs20 CodeIntegrity events \f1 3065\f0 /\f1 3066\f0 . After enforcement, events \f1 3033\f0 /\f1 3063\f0 \par
+\pard\plain\f0\fs20 name modules that were refused. With UEFI lock, rollback requires\par
+\pard\plain\f0\fs20 Microsoft\u8216?s opt-out tool and console access to the machine.\u8217?\par
+\par
+\pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
+\pard \par
 \pard\plain\f0\fs20 \b\cf1\fs28 Appendix A: obtaining objectSID / objectGUID\cf0 \par
 \par
 \pard\plain\f0\fs20 On a management system with RSAT (\f1 ActiveDirectory\f0  module):\par
@@ -1181,6 +1298,10 @@ harness mockserver                            impostor pipe (verify DLL defense)
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x80000108 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_CACHE \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {cache problems \cell }\row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x40000109 \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_KNOWNGROUPS \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Known group aliases reloaded: %1\f0  \cell }\row}
 \pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x4000010A \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_KNOWNOU \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Known OU mappings reloaded: %1\f0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0x4000010B \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_ACCEPT \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 Password for account %1 accepted (%2)\f0  \u226?\u128?\u148? only at Debug level 2 \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x4000010C \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_DLL_LOADED \cell }\pard\plain\f0\fs20\intbl \ql {Information \cell }\pard\plain\f0\fs20\intbl \ql {\f1 dastsPwdFilter initialized (password filter loaded)\f0  \u226?\u128?\u148? boot marker \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {0xC000010D \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_PPL_BLOCKED \cell }\pard\plain\f0\fs20\intbl \ql {Error \cell }\pard\plain\f0\fs20\intbl \ql {LSASS PPL is active and the DLL cannot load; the service stopped \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx1350 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx3435 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4890 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {0x8000010E \cell }\pard\plain\f0\fs20\intbl \ql {ADP_MSG_PPL_PENDING \cell }\pard\plain\f0\fs20\intbl \ql {Warning \cell }\pard\plain\f0\fs20\intbl \ql {\f1 RunAsPPL\f0  is configured, but PPL is not active yet \cell }\row}
 \pard
 \par
 \pard\plain\f0\fs20 \b No event contains password content.\b0  Rejects name account, rule ID and\par
@@ -1218,6 +1339,10 @@ harness mockserver                            impostor pipe (verify DLL defense)
 \pard\plain\f0\fs20 \li720 stay unique.\par
 \pard\plain\f0\fs20 \li720\fi-480 2.\tab Architecture x64? File in \f1 C:\\Windows\\System32\f0 ?\par
 \pard\plain\f0\fs20 \li720\fi-480 3.\tab Exports present? \f1 dumpbin /EXPORTS dastsPwdFilter.dll\f0  or \f1 harness dll \u226?\u128?\u166?\f0 \par
+\pard\plain\f0\fs20 \li720\fi-480 4.\tab Is LSA protection active? Check Wininit event \f1 12\f0  in the \f1 System\f0  log\par
+\pard\plain\f0\fs20 \li720 since the last boot. If \f1 dastsPwdFilter\f0  is in \f1 Notification Packages\f0 \par
+\pard\plain\f0\fs20 \li720 but event \f1 0x4000010C\f0  is missing, the service stops with event\par
+\pard\plain\f0\fs20 \li720 \f1 0xC000010D\f0 . Review CodeIntegrity events \f1 3033\f0 /\f1 3063\f0  and chapter 8.3.\par
 \par
 \pard\plain\f0\fs20 \b Equal-weight rules:\b0  warning event 0x80000105 \u226?\u128?\u148? assign unique weights\par
 \pard\plain\f0\fs20 (32 bits of space).\par

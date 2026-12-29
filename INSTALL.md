@@ -6,7 +6,7 @@ on the same Domain Controller via a named pipe. If the service is not
 running (or does not answer), **only the stock AD password complexity**
 applies (fail-open). Plaintext passwords never leave the DC.
 
-**How rules, policies, patterns and the DSL work — including 14 ready-made
+**How rules, policies, patterns and the DSL work — including 15 ready-made
 scenarios in regedit format — is covered in [DOKU.md](DOKU.md).**
 
 ## Components
@@ -45,7 +45,7 @@ The script builds with `cl.exe` (no mingw involved):
 Result in `build\`: `dastsPwdFilter.dll`, `ADpassSvc.exe`, `harness.exe`
 + `harness.exe selftest` runs automatically as a smoke test.
 
-The resources (`mc`/`rc`) are built in step [1/5] **before** the first link
+The resources (`mc`/`rc`) are built in step [1/6] **before** the first link
 step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 
 ## Rollout to every writable DC
@@ -63,12 +63,25 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
        ADpassSvc.exe START | STOP | UNINSTALL
        ADpassSvc.exe AUTO   (start type automatic)
        ADpassSvc.exe MANUAL (start type manual)
+       ADpassSvc.exe ATTACHDLL
+       ADpassSvc.exe DETACHDLL
 
    Quick test without installing: `ADpassSvc.exe RUN` (see below).
    (`sc create ADpassSvc ...` remains possible as an alternative — the
    binary path must then point to the EXE.)
 
 4. register the DLL (REG_MULTI_SZ, name **without** path/extension):
+
+       ADpassSvc.exe ATTACHDLL
+
+   The command runs elevated and only writes the exact `dastsPwdFilter`
+   entry. It succeeds when the running service EXE is directly in System32
+   or is the binary configured for the installed `ADpassSvc` service, the
+   DLL in System32 carries the madeByDast ADpass version resource, and
+   `Notification Packages` is `REG_MULTI_SZ` or missing. All other entries
+   are preserved; failures are reported on stderr with exit code 1.
+
+   The equivalent registry edit is:
 
        HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Notification Packages
            keep existing entries, append "dastsPwdFilter"
@@ -81,10 +94,42 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
    with another vendor's DLL would overwrite the file on copy. Our name
    `dastsPwdFilter` is deliberately branded to stay unique.
 
+   To remove only our token later, use:
+
+       ADpassSvc.exe DETACHDLL
+
+   It first verifies that the System32 DLL is our DLL, then removes only
+   exact `dastsPwdFilter` entries. Other Notification Packages entries
+   and their order are preserved; an empty result is written as an empty
+   `REG_MULTI_SZ`, not by deleting the value.
+
 5. **reboot the DC** (LSASS loads filters only at startup).
 
 Repeat steps 1–5 on **every writable DC**. The registry rules are not
 replicated — roll them out via GPO registry preferences or a script.
+
+## LSASS PPL / RunAsPPL
+
+LSA protection (`RunAsPPL`) starts LSASS as a protected process and loads
+LSA plug-ins only when they meet Microsoft signing requirements. Ordinary
+Authenticode certificates do not satisfy this. With PPL enforced,
+`dastsPwdFilter.dll` is not loaded. The DC keeps working with stock AD
+complexity; ADpass rules are not enforced.
+
+The DLL writes an Application event `0x4000010C`
+(`dastsPwdFilter initialized (password filter loaded)`) when LSASS loads
+it. The service checks this marker at start. If `dastsPwdFilter` is still
+in Notification Packages, Wininit event `12` proves PPL is active and no
+DLL marker exists, the service logs error event `0xC000010D` and stops
+cleanly. Restarting the service repeats that check.
+
+Before enabling `RunAsPPL`, audit plug-ins using Microsoft's audit mode:
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution
+Options\LSASS.exe`, `AuditLevel` = `DWORD 8`, then reboot and inspect
+CodeIntegrity events `3065`/`3066`. After enforcement, events
+`3033`/`3063` show refused modules. Do not enable the UEFI lock until the
+audit is clean; rollback then requires Microsoft's opt-out tool and
+console access. See DOKU.md chapter 8.3.
 
 ## Configuration
 
@@ -264,6 +309,13 @@ The GUI also stores its dialog scaling reference resolution under
   not).
 - The registry is not replicated: Rules/Policies/Patterns must be
   maintained on every writable DC (GPO registry preferences recommended).
+- **LSA protection (`RunAsPPL`) blocks non-Microsoft LSA plug-ins**, including
+  `dastsPwdFilter.dll`. The service guard reports this with event
+  `0xC000010D` and stops; see the section above.
+- Windows password filters have two callback phases: `PasswordFilter` for
+  validation and `PasswordChangeNotify` after the password is stored. ADpass
+  implements only the validation path and deliberately has no change
+  notification forwarding.
 
 ## GUI editor
 

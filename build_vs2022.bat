@@ -50,7 +50,7 @@ cl %FLAGS% /MT /LD pwdfilter\pwdfilter.c pwdfilter\pipeclient.c %COMMON% build\v
 if errorlevel 1 exit /b 1
 
 echo [3/6] build\ADpassSvc.exe
-cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link /MAP:"build\ADpassSvc.map" advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib netapi32.lib
+cl %FLAGS% /MT pwsvc\pwsvc.c pwsvc\dllattach.c pwsvc\pplguard.c pwsvc\adquery.c pwsvc\cache.c pwsvc\knowngroups.c pwsvc\knownou.c pwsvc\patterns.c pwsvc\rules.c pwsvc\events.c common\sids_win.c %COMMON% build\msg.res build\ver_app.res /Fo:build\ /Fe:build\ADpassSvc.exe /link /MAP:"build\ADpassSvc.map" advapi32.lib wldap32.lib bcrypt.lib ws2_32.lib netapi32.lib version.lib wevtapi.lib
 if errorlevel 1 exit /b 1
 
 echo [4/6] build\harness.exe

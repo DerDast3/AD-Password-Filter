@@ -10,6 +10,7 @@
 #define ADPASS_SAFE_PAYLOAD_MAX (ADPASS_MAX_PAYLOAD - 1024u)
 #define ADP_DLL_MSG_INTERNAL 0xC0000106u
 #define ADP_DLL_MSG_ACCEPT 0x4000010Bu
+#define ADP_DLL_MSG_LOADED 0x4000010Cu
 
 static HANDLE g_event_source = NULL;
 
@@ -81,6 +82,7 @@ static void dbg_tracef(const char *fmt, ...)
 BOOL WINAPI InitializeChangeNotify(void)
 {
     g_event_source = RegisterEventSourceW(NULL, L"ADpassSvc");
+    dll_event(EVENTLOG_INFORMATION_TYPE, ADP_DLL_MSG_LOADED, NULL, NULL);
     if (dbg_enabled())
         dbg_trace("[dbg] dastsPwdFilter: InitializeChangeNotify");
     return TRUE;

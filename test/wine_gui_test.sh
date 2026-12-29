@@ -107,6 +107,19 @@ done
 [ "$OK2" = 1 ] && pass "layout settled (rect dump)" || fail "layout settled (rect dump)"
 gui_stop
 
+printf "== 5c. Evaluate button is not covered by its decorative group box ==\n"
+log_clear
+gui_run ADPASS_GUI_TAB=6
+wine "$BUILD/harness.exe" gui-hit-test 2509 2>&1 | grep -q "GUI HIT OK id=2509" && pass "Evaluate button receives pointer input" || fail "Evaluate button receives pointer input"
+gui_stop
+
+printf "== 5d. single-condition Evaluate produces a verdict ==\n"
+log_clear
+gui_run ADPASS_GUI_TAB=6 ADPASS_GUI_EVAL_COND='PwdMinLen(4)' ADPASS_GUI_EVAL_PWD='longenough'
+grep -q "Condition result: TRUE" "$GLOG" && pass "single-condition Evaluate evaluates (TRUE)" || fail "single-condition Evaluate evaluates (TRUE)"
+grep -q "Bits:" "$GLOG" && pass "result shows password bits estimate" || fail "result shows password bits estimate"
+gui_stop
+
 printf "== 6. Apply refuses rules with unresolved names (validation) ==\n"
 log_clear
 reg_add 'HKLM\SOFTWARE\madeByDast\ADpassSvc\Rules\02' Condition REG_SZ 'IsLocatedIn("Ghost-OU")'

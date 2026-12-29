@@ -71,3 +71,21 @@ SymbolicName=ADP_MSG_ACCEPT
 Language=English
 Password for account %1 accepted (%2)
 .
+
+MessageId=0x010C Severity=Informational
+SymbolicName=ADP_MSG_DLL_LOADED
+Language=English
+dastsPwdFilter initialized (password filter loaded)
+.
+
+MessageId=0x010D Severity=Error
+SymbolicName=ADP_MSG_PPL_BLOCKED
+Language=English
+ADpassSvc stopped: LSASS is running as a protected process and dastsPwdFilter.dll cannot load as an LSA plug-in. Password rules are not enforced. CodeIntegrity check: %1
+.
+
+MessageId=0x010E Severity=Warning
+SymbolicName=ADP_MSG_PPL_PENDING
+Language=English
+RunAsPPL is configured (%1). After the next reboot dastsPwdFilter.dll may be blocked by LSA protection and ADpass rules will not be enforced.
+.
