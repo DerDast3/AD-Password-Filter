@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <winevt.h>
+#include <tlhelp32.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -226,7 +227,7 @@ static int token_registered(int *found)
     return 0;
 }
 
-static int runasppl_configured(DWORD *value)
+static int runasppl_explicit(DWORD *value)
 {
     HKEY key = NULL;
     DWORD type = 0;
@@ -237,15 +238,135 @@ static int runasppl_configured(DWORD *value)
     *value = 0;
     rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADP_LSA_KEY, 0, KEY_READ, &key);
     if (rc != ERROR_SUCCESS)
-        return 0;
+        return -1;
     rc = RegQueryValueExW(key, L"RunAsPPL", NULL, &type, (BYTE *)&data, &bytes);
     RegCloseKey(key);
+    if (rc == ERROR_FILE_NOT_FOUND)
+        return 0;
     if (rc != ERROR_SUCCESS || type != REG_DWORD || bytes != sizeof(DWORD))
-        return 0;
-    if (data != 1 && data != 2)
-        return 0;
+        return -1;
     *value = data;
     return 1;
+}
+
+static int runasppl_configured(DWORD *value)
+{
+    int rc = runasppl_explicit(value);
+
+    if (rc != 1 || (*value != 1 && *value != 2)) {
+        *value = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static int os_installation_type(wchar_t *out, size_t cap)
+{
+    HKEY key = NULL;
+    DWORD type = 0;
+    DWORD bytes = (DWORD)(cap * sizeof(wchar_t));
+    LONG rc;
+
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                       L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                       0, KEY_READ, &key);
+    if (rc != ERROR_SUCCESS)
+        return 0;
+    rc = RegQueryValueExW(key, L"InstallationType", NULL, &type, (BYTE *)out, &bytes);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || type != REG_SZ || !bytes)
+        return 0;
+    out[cap - 1] = 0;
+    return 1;
+}
+
+static int ppl_os_default_on(void)
+{
+    typedef LONG (WINAPI *pRtlGetVersion)(PRTL_OSVERSIONINFOW);
+    pRtlGetVersion rtl;
+    RTL_OSVERSIONINFOW vi;
+    wchar_t inst[64];
+    int server;
+
+    rtl = (pRtlGetVersion)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                 "RtlGetVersion");
+    if (!rtl)
+        return -1;
+    memset(&vi, 0, sizeof(vi));
+    vi.dwOSVersionInfoSize = sizeof(vi);
+    if (rtl(&vi) != 0)
+        return -1;
+    if (!os_installation_type(inst, sizeof(inst) / sizeof(inst[0])))
+        return -1;
+    server = wcsstr(inst, L"Server") != NULL;
+    if (server)
+        return vi.dwBuildNumber >= 26100;
+    return vi.dwBuildNumber >= 22621;
+}
+
+static int ppl_lsass_protected_now(void)
+{
+    typedef LONG (WINAPI *pNtQueryInformationProcess)(HANDLE, ULONG, PVOID,
+                                                      ULONG, PULONG);
+    pNtQueryInformationProcess query;
+    HANDLE snap;
+    PROCESSENTRY32W pe;
+    HANDLE proc = NULL;
+    UCHAR info[16] = {0};
+    LONG rc;
+    int found = 0;
+
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return -1;
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"lsass.exe") == 0) {
+                found = 1;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    if (!found)
+        return -1;
+    query = (pNtQueryInformationProcess)(void *)GetProcAddress(
+        GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    if (!query)
+        return -1;
+    proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+    if (!proc)
+        return -1;
+    rc = query(proc, 61, info, sizeof(info), NULL);
+    CloseHandle(proc);
+    if (rc != 0)
+        return -1;
+    return (info[0] & 0x07) != 0;
+}
+
+ADP_PPL_STATE ppl_attach_state(DWORD *ppl_value)
+{
+    int explicit_rc, live, default_on;
+    DWORD value = 0;
+
+    *ppl_value = 0;
+    live = ppl_lsass_protected_now();
+    if (live == 1)
+        return ADP_PPL_ON_LIVE;
+    explicit_rc = runasppl_explicit(&value);
+    if (explicit_rc == 1 && (value == 1 || value == 2)) {
+        *ppl_value = value;
+        return ADP_PPL_ON_CONFIGURED;
+    }
+    if (explicit_rc == 1 && value == 0) {
+        *ppl_value = value;
+        return ADP_PPL_OFF;
+    }
+    default_on = ppl_os_default_on();
+    if (explicit_rc == 0 && default_on == 1)
+        return ADP_PPL_ON_DEFAULT;
+    return ADP_PPL_OFF;
 }
 
 int ppl_guard_should_stop(void)

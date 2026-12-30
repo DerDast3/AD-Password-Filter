@@ -1181,6 +1181,22 @@ other entries and their order are preserved.
    refused.
 5. The exact token `dastsPwdFilter` is not already present.
 
+Before writing, `ATTACHDLL` evaluates the LSA-protection situation
+(see 8.3) and refuses when attaching would be pointless:
+
+| Situation | Behavior |
+|---|---|
+| `RunAsPPL=1` or `RunAsPPL=2` configured | **refused** (exit `2`): after the next reboot the DLL will not load, so rules would not be enforced. Message names the remedies (`RunAsPPL=0` + reboot — a UEFI lock requires physical presence confirmation at boot — or a DLL signed for protected processes) and offers `ATTACHDLL FORCE`. |
+| LSASS currently runs protected (no/other `RunAsPPL` value — UEFI lock or OS default) | **refused** (exit `2`): same reasoning, live evidence via the process-protection query; a UEFI lock keeps protection active even with `RunAsPPL=0`. |
+| No `RunAsPPL` value on a Windows version whose **new installations** default to PPL (Windows 11 ≥ 22H2, Windows Server ≥ 2025) | **warning**, then continues: on clean installs the DLL would not load; verify event `0x4000010C` after the reboot or set `RunAsPPL=0` explicitly. |
+| `RunAsPPL=0` or an older OS without the value | proceeds; `RunAsPPL=0` prints an informational line. |
+
+`ATTACHDLL FORCE` (case-insensitive) skips the refusal and attaches
+anyway — useful when the operator plans to disable PPL or deploy a
+properly signed DLL. The informational "already present" result is
+returned before the PPL evaluation, so re-checking an existing install
+never fails because of PPL.
+
 If all preconditions pass, the token is appended. If it is already present,
 the command succeeds without writing. A missing `Notification Packages`
 value is created with only `dastsPwdFilter`.
@@ -1196,9 +1212,10 @@ removed; duplicates are removed as well. If nothing remains, the value is
 written as an empty `REG_MULTI_SZ`; the value itself is not deleted.
 
 Every failed precondition produces a message on **stderr** and exit code
-`1`. No registry write happens in that case. Success messages go to stdout;
-a reboot is still required because LSASS loads password filters only at
-boot.
+`1`. An LSA-protection refusal produces exit code `2` (see the table
+above). No registry write happens in either case. Success messages go to
+stdout; a reboot is still required because LSASS loads password filters
+only at boot.
 
 ### 8.3 LSASS PPL compatibility and the service guard
 

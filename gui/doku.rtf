@@ -1158,6 +1158,22 @@ ADpassSvc.exe DETACHDLL\line
 \pard\plain\f0\fs20 \li720 refused.\par
 \pard\plain\f0\fs20 \li720\fi-480 5.\tab The exact token \f1 dastsPwdFilter\f0  is not already present.\par
 \par
+\pard\plain\f0\fs20 Before writing, \f1 ATTACHDLL\f0  evaluates the LSA-protection situation\par
+\pard\plain\f0\fs20 (see 8.3) and refuses when attaching would be pointless:\par
+\par
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx4072 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat7 \cellx11880\pard\plain\f0\fs20\intbl \ql {\b Situation \b0  \cell }\pard\plain\f0\fs20\intbl \ql {\b Behavior \b0  \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4072 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RunAsPPL=1\f0  or \f1 RunAsPPL=2\f0  configured \cell }\pard\plain\f0\fs20\intbl \ql {\b refused\b0  (exit \f1 2\f0 ): after the next reboot the DLL will not load, so rules would not be enforced. Message names the remedies (\f1 RunAsPPL=0\f0  + reboot \u226?\u128?\u148? a UEFI lock requires physical presence confirmation at boot \u226?\u128?\u148? or a DLL signed for protected processes) and offers \f1 ATTACHDLL FORCE\f0 . \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4072 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {LSASS currently runs protected (no/other \f1 RunAsPPL\f0  value \u226?\u128?\u148? UEFI lock or OS default) \cell }\pard\plain\f0\fs20\intbl \ql {\b refused\b0  (exit \f1 2\f0 ): same reasoning, live evidence via the process-protection query; a UEFI lock keeps protection active even with \f1 RunAsPPL=0\f0 . \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx4072 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10\cellx11880\pard\plain\f0\fs20\intbl \ql {No \f1 RunAsPPL\f0  value on a Windows version whose \b new installations\b0  default to PPL (Windows 11 \u226?\u137?\u165? 22H2, Windows Server \u226?\u137?\u165? 2025) \cell }\pard\plain\f0\fs20\intbl \ql {\b warning\b0 , then continues: on clean installs the DLL would not load; verify event \f1 0x4000010C\f0  after the reboot or set \f1 RunAsPPL=0\f0  explicitly. \cell }\row}
+\pard {\trowd \trgaph108 \trleft0\trbrdrt\brdrs\brdrw10 \trbrdrl\brdrs\brdrw10 \trbrdrb\brdrs\brdrw10 \trbrdrr\brdrs\brdrw10 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx4072 \clvertalt \clbrdrt\brdrs\brdrw10 \clbrdrl\brdrs\brdrw10 \clbrdrb\brdrs\brdrw10 \clbrdrr\brdrs\brdrw10 \clcbpat6 \cellx11880\pard\plain\f0\fs20\intbl \ql {\f1 RunAsPPL=0\f0  or an older OS without the value \cell }\pard\plain\f0\fs20\intbl \ql {proceeds; \f1 RunAsPPL=0\f0  prints an informational line. \cell }\row}
+\pard
+\par
+\pard\plain\f0\fs20 \f1 ATTACHDLL FORCE\f0  (case-insensitive) skips the refusal and attaches\par
+\pard\plain\f0\fs20 anyway \u226?\u128?\u148? useful when the operator plans to disable PPL or deploy a\par
+\pard\plain\f0\fs20 properly signed DLL. The informational \u8220?already present\u8221? result is\par
+\pard\plain\f0\fs20 returned before the PPL evaluation, so re-checking an existing install\par
+\pard\plain\f0\fs20 never fails because of PPL.\par
+\par
 \pard\plain\f0\fs20 If all preconditions pass, the token is appended. If it is already present,\par
 \pard\plain\f0\fs20 the command succeeds without writing. A missing \f1 Notification Packages\f0 \par
 \pard\plain\f0\fs20 value is created with only \f1 dastsPwdFilter\f0 .\par
@@ -1173,9 +1189,10 @@ ADpassSvc.exe DETACHDLL\line
 \pard\plain\f0\fs20 written as an empty \f1 REG_MULTI_SZ\f0 ; the value itself is not deleted.\par
 \par
 \pard\plain\f0\fs20 Every failed precondition produces a message on \b stderr\b0  and exit code\par
-\pard\plain\f0\fs20 \f1 1\f0 . No registry write happens in that case. Success messages go to stdout;\par
-\pard\plain\f0\fs20 a reboot is still required because LSASS loads password filters only at\par
-\pard\plain\f0\fs20 boot.\par
+\pard\plain\f0\fs20 \f1 1\f0 . An LSA-protection refusal produces exit code \f1 2\f0  (see the table\par
+\pard\plain\f0\fs20 above). No registry write happens in either case. Success messages go to\par
+\pard\plain\f0\fs20 stdout; a reboot is still required because LSASS loads password filters\par
+\pard\plain\f0\fs20 only at boot.\par
 \par
 \pard\plain\f0\fs20 \b\cf2\fs26 8.3 LSASS PPL compatibility and the service guard\cf0 \par
 \par

@@ -8,6 +8,7 @@
 #include <wchar.h>
 
 #include "dllattach.h"
+#include "pplguard.h"
 
 #define ADP_FILTER_DLL L"dastsPwdFilter.dll"
 #define ADP_FILTER_TOKEN L"dastsPwdFilter"
@@ -279,7 +280,7 @@ static int write_entries(HKEY key, wchar_t **entries, size_t count)
     return 0;
 }
 
-static int attach_dll(void)
+static int attach_dll(int force)
 {
     wchar_t self[1024];
     wchar_t dll[MAX_PATH];
@@ -353,6 +354,52 @@ static int attach_dll(void)
                 result = 0;
                 goto done;
             }
+        }
+    }
+
+    if (!force) {
+        ADP_PPL_STATE state;
+        DWORD ppl_value = 0;
+
+        state = ppl_attach_state(&ppl_value);
+        if (state == ADP_PPL_ON_CONFIGURED) {
+            fwprintf(stderr,
+                     L"ERROR: ATTACHDLL refused: RunAsPPL=%lu is configured - after the next "
+                     L"reboot LSASS runs as a protected process and dastsPwdFilter.dll (not signed "
+                     L"for protected processes) will NOT load, so password rules would not be enforced.\n",
+                     (unsigned long)ppl_value);
+            fwprintf(stderr,
+                     L"Remedies: set RunAsPPL=0 and reboot (a UEFI lock requires physical presence "
+                     L"confirmation at boot to clear), or deploy a filter DLL signed for protected "
+                     L"processes. Re-run 'ADpassSvc.exe ATTACHDLL FORCE' to attach anyway.\n");
+            result = 2;
+            goto done;
+        }
+        if (state == ADP_PPL_ON_LIVE) {
+            fwprintf(stderr,
+                     L"ERROR: ATTACHDLL refused: LSASS currently runs as a protected process and "
+                     L"dastsPwdFilter.dll is not signed for protected processes - it will not load "
+                     L"and password rules would not be enforced (a UEFI lock keeps protection "
+                     L"active even with RunAsPPL=0).\n");
+            fwprintf(stderr,
+                     L"Remedies: disable LSA protection (RunAsPPL=0; an existing UEFI lock requires "
+                     L"physical presence confirmation at the next boot) and reboot, or deploy a "
+                     L"filter DLL signed for protected processes. Re-run 'ADpassSvc.exe ATTACHDLL "
+                     L"FORCE' to attach anyway.\n");
+            result = 2;
+            goto done;
+        }
+        if (state == ADP_PPL_ON_DEFAULT) {
+            fwprintf(stderr,
+                     L"WARNING: RunAsPPL is not set and this Windows version enables LSA protection "
+                     L"by default on new installations. If this machine was installed (not upgraded) "
+                     L"with this version, dastsPwdFilter.dll will NOT load after reboot and password "
+                     L"rules will not be enforced.\n");
+            fwprintf(stderr,
+                     L"Continuing - after reboot verify event 0x4000010C (dastsPwdFilter initialized), "
+                     L"or set RunAsPPL=0 explicitly to make this unambiguous.\n");
+        } else if (state == ADP_PPL_OFF) {
+            wprintf(L"LSA protection (RunAsPPL) is disabled - dastsPwdFilter will load.\n");
         }
     }
 
@@ -476,9 +523,9 @@ done:
     return result;
 }
 
-int svc_attach_dll(void)
+int svc_attach_dll(int force)
 {
-    return attach_dll();
+    return attach_dll(force);
 }
 
 int svc_detach_dll(void)

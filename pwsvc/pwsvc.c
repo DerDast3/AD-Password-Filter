@@ -1248,6 +1248,7 @@ int wmain(int argc, wchar_t **argv)
                 wprintf(L"  ADpassSvc.exe AUTO         set the start type to automatic\n");
                 wprintf(L"  ADpassSvc.exe MANUAL       set the start type to manual\n");
                 wprintf(L"  ADpassSvc.exe ATTACHDLL    add dastsPwdFilter to Notification Packages\n");
+                wprintf(L"  ADpassSvc.exe ATTACHDLL FORCE  same, but skips the LSA-protection refusal\n");
                 wprintf(L"  ADpassSvc.exe DETACHDLL    remove dastsPwdFilter from Notification Packages\n");
                 wprintf(L"  ADpassSvc.exe --help       this help\n");
                 return 0;
@@ -1283,7 +1284,12 @@ int wmain(int argc, wchar_t **argv)
                 continue;
             }
             if (_wcsicmp(argv[i], L"ATTACHDLL") == 0) {
-                rc |= svc_attach_dll();
+                int force = 0;
+                if (i + 1 < argc && _wcsicmp(argv[i + 1], L"FORCE") == 0) {
+                    force = 1;
+                    i++;
+                }
+                rc |= svc_attach_dll(force);
                 handled = 1;
                 continue;
             }

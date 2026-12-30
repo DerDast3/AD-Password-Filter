@@ -74,12 +74,23 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 
        ADpassSvc.exe ATTACHDLL
 
-   The command runs elevated and only writes the exact `dastsPwdFilter`
-   entry. It succeeds when the running service EXE is directly in System32
-   or is the binary configured for the installed `ADpassSvc` service, the
-   DLL in System32 carries the madeByDast ADpass version resource, and
-   `Notification Packages` is `REG_MULTI_SZ` or missing. All other entries
-   are preserved; failures are reported on stderr with exit code 1.
+    The command runs elevated and only writes the exact `dastsPwdFilter`
+    entry. It succeeds when the running service EXE is directly in System32
+    or is the binary configured for the installed `ADpassSvc` service, the
+    DLL in System32 carries the madeByDast ADpass version resource, and
+    `Notification Packages` is `REG_MULTI_SZ` or missing. All other entries
+    are preserved; failures are reported on stderr with exit code 1.
+
+    **LSA-protection check:** before writing, the command evaluates
+    `RunAsPPL` and the live LSASS protection state. With `RunAsPPL=1`/`2`
+    configured, or LSASS currently running protected (UEFI lock / OS
+    default), the attach is **refused with exit code 2** — the DLL is not
+    signed for protected processes and would never load. On Windows
+    versions whose new installations default to PPL (Windows 11 ≥ 22H2,
+    Server 2025) with no `RunAsPPL` value set, a warning is printed and the
+    attach continues. `ADpassSvc.exe ATTACHDLL FORCE` attaches anyway.
+    Details in DOKU.md 8.2/8.3.
+
 
    The equivalent registry edit is:
 
