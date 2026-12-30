@@ -81,11 +81,11 @@ dastsPwdFilter initialized (password filter loaded)
 MessageId=0x010D Severity=Error
 SymbolicName=ADP_MSG_PPL_BLOCKED
 Language=English
-ADpassSvc stopped: LSASS is running as a protected process and dastsPwdFilter.dll cannot load as an LSA plug-in. Password rules are not enforced. CodeIntegrity check: %1
+ADpassSvc stopped: LSASS runs as a protected process (RunAsPPL) and dastsPwdFilter.dll cannot load as an LSA plug-in - the DLL is not signed for protected processes (Microsoft signing or an EV certificate with the Windows Protection EKU is required). Password rules are NOT enforced on this DC. Remedies: disable RunAsPPL and reboot, or deploy a filter DLL signed for protected processes. CodeIntegrity check: %1
 .
 
 MessageId=0x010E Severity=Warning
 SymbolicName=ADP_MSG_PPL_PENDING
 Language=English
-RunAsPPL is configured (%1). After the next reboot dastsPwdFilter.dll may be blocked by LSA protection and ADpass rules will not be enforced.
+RunAsPPL is configured (%1). After the next reboot LSASS will run as a protected process; the installed dastsPwdFilter.dll is not signed for protected processes and may be blocked, so ADpass rules will not be enforced.
 .
