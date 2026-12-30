@@ -1,4 +1,4 @@
-# madeByDast ADpass 1.2.0
+# madeByDast ADpass 1.3.0
 
 **Field-tested** password filter for Active Directory: a tiny LSASS
 resident DLL delegates every password change over a local named pipe to
@@ -6,35 +6,34 @@ a rule-engine service on the same DC. If the service is down, slow or
 misconfigured, the DLL fails open — the stock AD password complexity
 applies. Plaintext passwords never leave the machine.
 
-## Highlights since 1.1.0
+## Highlights since 1.2.0
 
-- **`ATTACHDLL` / `DETACHDLL`** — the service registers and removes the
-  password filter itself: only the exact token `dastsPwdFilter` is
-  appended to / removed from `Notification Packages`; existing entries
-  and their order are preserved. ATTACH validates the service install
-  path and that the DLL in `System32` carries the madeByDast version
-  resource; wrong registry value types are refused. A DC reboot is
-  still required after attaching.
-- **PPL guard** — if LSASS runs as a protected process and the filter
-  DLL therefore cannot load, the service detects this at start (DLL
-  boot-marker event, Wininit event, optional CodeIntegrity data), logs
-  `0xC000010D` and stops cleanly — no restart loop, no silent no-op.
-  If `RunAsPPL` is configured but PPL is not yet active, a warning
-  (`0x8000010E`) is logged instead.
-- **GUI modernization** — Segoe UI, consistent spacing, grouped forms
-  and a subtle ADpass header; monospaced condition/regex/result fields
-  and modern list views. The dialog-scaling mechanism (DSZ font-point
-  patching) is untouched — all derived fonts are computed from the
-  active, dynamically scaled dialog font.
-- **Test tab: single-condition Evaluate fixed** — evaluating a typed
-  condition now produces a real verdict (`Condition result:
-  TRUE/FALSE` incl. the failed predicate) instead of stale text.
-- **Bits estimate in the test result** — the sample block shows
-  `Bits: <n> (estimate)` (same zxcvbn-lite formula as `PwdMinBits`) so
-  policy thresholds can be sanity-checked directly.
-- **New regression coverage** — `harness gui-hit-test` proves that
-  controls covered by decorative group boxes fail loudly; the suite
-  also drives the single-condition Evaluate path end to end.
+- **Each DC talks to itself (multi-DC/PDC-outage fix)** — the service's
+  LDAP target is now the machine's **own FQDN**
+  (`ComputerNameDnsFullyQualified`) instead of whatever `DsGetDcName`
+  returns. In a multi-DC forest `DsGetDcName` may return the PDC: a
+  field incident (service on HAMBURG, PDC BERLIN down) turned **every**
+  validation on Hamburg into a silent fail-open — GUI evaluation said
+  reject, the password change succeeded. With the own-FQDN target each
+  DC's enforcement is independent of every other DC; PDC outages,
+  remote-site links and child-domain topologies (e.g. a 2016 DC in a
+  subdomain) no longer affect other DCs. `DsGetDcName` remains only as
+  a fallback; the forced sign+seal session keeps its valid
+  `ldap/<fqdn>` SPN. Debug log now shows
+  `service LDAP host: <fqdn> (self|DsGetDcName|netbios+dnsdomain)`.
+  Deploy: `ADpassSvc.exe` only, **no reboot**.
+- **ATTACHDLL refuses pointless attaches** — before writing, the
+  command evaluates the LSA-protection situation: `RunAsPPL=1`/`2`
+  configured, or LSASS currently running protected (UEFI lock / OS
+  default), refuse with exit code 2 and the reason plus remedies. On
+  Windows versions whose new installations default to PPL
+  (Windows 11 ≥ 22H2, Server 2025) with no `RunAsPPL` value set, a
+  warning is printed instead. `ADpassSvc.exe ATTACHDLL FORCE` attaches
+  anyway. Re-checking an existing install never fails because of PPL.
+- **Sharper PPL event texts** — `0xC000010D` (blocked) now states the
+  signing requirement (Microsoft signing or an EV certificate with the
+  Windows Protection EKU) and both remedies; `0x8000010E` (pending)
+  states it too.
 
 ## Deployment
 
@@ -47,7 +46,9 @@ applies. Plaintext passwords never leave the machine.
    entries.
 3. Install and start the service (`ADpassSvc.exe INSTALL START`).
 4. Configure rules via `ADpassGui.exe` (the identity-classes example
-   ruleset is documented in DOKU.md S15).
+   ruleset is documented in DOKU.md S15). The rules are not replicated
+   by AD itself — keep them identical via GPO registry preferences or
+   a script.
 
 Full details: [INSTALL.md](INSTALL.md) · rule reference with 15 example
 scenarios: [DOKU.md](DOKU.md) · architecture: [README.md](README.md).
@@ -55,6 +56,9 @@ scenarios: [DOKU.md](DOKU.md) · architecture: [README.md](README.md).
 ## Notes
 
 - Machine accounts (`name$`) are exempt by design.
+- Each service instance filters for its own DC; in multi-domain forests
+  every DC enforces for its own domain (KnownGroups seeds compose with
+  the local domain SID automatically).
 - The PPL guard requires no TPM; it only reads existing event-log and
   registry state. Do not enable `RunAsPPL` before the DLL boot-marker
   event (`0x4000010C`) has been observed.

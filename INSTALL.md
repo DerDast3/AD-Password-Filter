@@ -116,8 +116,15 @@ step — otherwise `LNK1104` occurs because `ver_dll.res` does not exist yet.
 
 5. **reboot the DC** (LSASS loads filters only at startup).
 
-Repeat steps 1–5 on **every writable DC**. The registry rules are not
-replicated — roll them out via GPO registry preferences or a script.
+Repeat steps 1–5 on **every writable DC**. The rules are not replicated
+by AD itself — keep them identical via GPO registry preferences or a
+script.
+
+**LDAP target:** each service instance binds to its **own** FQDN
+(`ComputerNameDnsFullyQualified`, e.g. `hamburg.ah.etzel31.com`), never
+to another DC. Multi-DC and multi-domain forests therefore keep working
+when the PDC or a remote-site DC is down. With `Debug=1` the start log
+shows the choice: `service LDAP host: <fqdn> (self)`.
 
 ## LSASS PPL / RunAsPPL
 

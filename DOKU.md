@@ -68,6 +68,18 @@ LSASS (every writable DC)                 ADpassSvc.exe (same DC, LocalSystem)
   the GUI, but PowerShell/ADSI can create them; keep `$` names out of
   your user provisioning.
 - All logic lives in the service, which runs on every writable DC.
+- **The service always talks to its own DC.** The LDAP host is the
+  machine's own FQDN (`ComputerNameDnsFullyQualified`), so each DC's
+  filter chain is independent of every other DC — a down PDC or a
+  remote-site DC never breaks another DC's enforcement (field lesson:
+  `DsGetDcName` may return the PDC instead of the local DC, which turned
+  a PDC outage into a silent fail-open on the other DC). `DsGetDcName`
+  remains only as a fallback when the own FQDN cannot be determined.
+  A plain FQDN keeps a valid `ldap/<fqdn>` SPN for the forced
+  sign+seal session — `localhost`/short names still break the
+  negotiated session (OPERATIONS_ERROR). With debug enabled the chosen
+  host is logged as
+  `service LDAP host: <fqdn> (self|DsGetDcName|netbios+dnsdomain)`.
 
 ---
 

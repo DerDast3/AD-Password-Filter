@@ -1038,15 +1038,31 @@ static int service_init(void)
     }
     adq_set_dbg(pw_adq_dbg);
     {
-        /* LDAP host = FQDN of this DC, via DsGetDcName (DS_RETURN_DNS_NAME) -
-           exactly what the working GUI path uses (adbrowse_find_dc_for_domain).
-           "localhost"/short names break the negotiated session on the DC
-           (rootDSE + every search fail with OPERATIONS_ERROR, HANDOFF #46). */
+        /* LDAP host = THIS DC's own FQDN (ComputerNameDnsFullyQualified):
+           the service runs ON a DC and must never depend on another DC's
+           availability (field incident 30.12: DsGetDcName returned the PDC
+           BERLIN while the service ran on HAMBURG - PDC down => every
+           validation fail-opened). The FQDN keeps a valid ldap/<fqdn> SPN
+           for Sign+Seal - "localhost"/short names break the negotiated
+           session on the DC (HANDOFF #46). DsGetDcName stays as fallback. */
         char host[256];
         PDOMAIN_CONTROLLER_INFOA dci = NULL;
+        const char *source = NULL;
 
         host[0] = 0;
-        if (DsGetDcNameA(NULL, NULL, NULL, NULL,
+        {
+            char fqdn[256];
+            DWORD fn = sizeof(fqdn);
+
+            fqdn[0] = 0;
+            if (GetComputerNameExA(ComputerNameDnsFullyQualified, fqdn, &fn) && fqdn[0] &&
+                strchr(fqdn, '.') && strlen(fqdn) < sizeof(host)) {
+                strcpy(host, fqdn);
+                source = "self";
+            }
+        }
+        if (!host[0] &&
+            DsGetDcNameA(NULL, NULL, NULL, NULL,
                          DS_DIRECTORY_SERVICE_REQUIRED | DS_WRITABLE_REQUIRED | DS_RETURN_DNS_NAME,
                          &dci) == ERROR_SUCCESS && dci && dci->DomainControllerName) {
             const char *p = dci->DomainControllerName;
@@ -1055,6 +1071,7 @@ static int service_init(void)
             strncpy(host, p, sizeof(host) - 1);
             host[sizeof(host) - 1] = '\0';
             NetApiBufferFree(dci);
+            source = "DsGetDcName";
         }
         if (!host[0]) {
             char nb[256], dnsdom[256];
@@ -1065,11 +1082,12 @@ static int service_init(void)
             if (GetComputerNameExA(ComputerNamePhysicalNetBIOS, nb, &sn) &&
                 GetComputerNameExA(ComputerNameDnsDomain, dnsdom, &sd) && dnsdom[0])
                 _snprintf(host, sizeof(host), "%s.%s", nb, dnsdom);
+            source = "netbios+dnsdomain";
         }
         if (host[0]) {
             adq_set_ldap_host(host);
             if (dbg_enabled())
-                svc_dbgf("[dbg] service LDAP host: %s", host);
+                svc_dbgf("[dbg] service LDAP host: %s (%s)", host, source ? source : "?");
         }
     }
     g_max_clients = read_config_dw(L"MaxClients", 32, 1, 1024);

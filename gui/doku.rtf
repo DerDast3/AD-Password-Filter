@@ -67,6 +67,18 @@
 \pard\plain\f0\fs20 \li720 the GUI, but PowerShell/ADSI can create them; keep \f1 $\f0  names out of\par
 \pard\plain\f0\fs20 \li720 your user provisioning.\par
 \pard\plain\f0\fs20 \li720\fi-480\bullet\tab All logic lives in the service, which runs on every writable DC.\par
+\pard\plain\f0\fs20 \li720\fi-480\bullet\tab \b The service always talks to its own DC.\b0  The LDAP host is the\par
+\pard\plain\f0\fs20 \li720 machine\u8216?s own FQDN (\f1 ComputerNameDnsFullyQualified\f0 ), so each DC\u8217?s\par
+\pard\plain\f0\fs20 \li720 filter chain is independent of every other DC \u226?\u128?\u148? a down PDC or a\par
+\pard\plain\f0\fs20 \li720 remote-site DC never breaks another DC\u8216?s enforcement (field lesson:\u8217?\par
+\pard\plain\f0\fs20 \li720 \f1 DsGetDcName\f0  may return the PDC instead of the local DC, which turned\par
+\pard\plain\f0\fs20 \li720 a PDC outage into a silent fail-open on the other DC). \f1 DsGetDcName\f0 \par
+\pard\plain\f0\fs20 \li720 remains only as a fallback when the own FQDN cannot be determined.\par
+\pard\plain\f0\fs20 \li720 A plain FQDN keeps a valid \f1 ldap/<fqdn>\f0  SPN for the forced\par
+\pard\plain\f0\fs20 \li720 sign+seal session \u226?\u128?\u148? \f1 localhost\f0 /short names still break the\par
+\pard\plain\f0\fs20 \li720 negotiated session (OPERATIONS_ERROR). With debug enabled the chosen\par
+\pard\plain\f0\fs20 \li720 host is logged as\par
+\pard\plain\f0\fs20 \li720 \f1 service LDAP host: <fqdn> (self|DsGetDcName|netbios+dnsdomain)\f0 .\par
 \par
 \pard\plain\f0\fs20 \pard {\trowd \trgaph0 \trleft0 \clvertalt \clcbpat9 \cellx11880 \pard\plain\f0\fs2\sl1\slmult0\s0\intbl  \cell \row}
 \pard \par
